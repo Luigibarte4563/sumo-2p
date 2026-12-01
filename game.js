@@ -47,6 +47,8 @@
     shake: 0,
     muted: false,
     doubleOut: false,
+    online: null,
+    fallen: -1,
   };
 
   const el = {
@@ -55,6 +57,7 @@
     start: document.getElementById('startScreen'),
     end: document.getElementById('endScreen'),
     pause: document.getElementById('pauseScreen'),
+    pauseNote: document.getElementById('pauseNote'),
     round: document.getElementById('roundLabel'),
     pips: [document.getElementById('pips1'), document.getElementById('pips2')],
     endTitle: document.getElementById('endTitle'),
@@ -191,12 +194,23 @@
       i, cfg: CFG[i],
       x: 0, y: 0, vx: 0, vy: 0, r: 24,
       aim: i === 0 ? 0 : Math.PI,
-      dashT: 0, dashCd: 0, dashQueued: false,
+      dashT: 0, dashCd: 0, dashQueued: false, effectId: 0,
       bracing: true, falling: false, fallT: 0, trailT: 0,
     };
   }
 
   const players = [makePlayer(0), makePlayer(1)];
+
+  // Online: local player is simulated; the opponent is interpolated from database snapshots.
+  const remoteSnap = { prev: null, next: null };
+  let lastRemoteDashEffect = 0, lastRemoteTrailAt = 0, orientationButton = null, mobileSoundButton = null;
+  let lastStateWrite = 0, lastMatchWrite = 0, endLeaveQueued = false, leaveTimer = 0;
+  const isMine = (i) => !state.online || i === state.online.myIndex;
+  // positions are sent relative to the arena centre so screens of different sizes agree
+  const toNet = (v) => Math.round((v / R0) * 300);
+  const toNetPos = (v, c) => Math.round(((v - c) / R0) * 300);
+  const fromNet = (v) => (v / 300) * R0;
+  const fromNetPos = (v, c) => c + (v / 300) * R0;
 
   function spawnBurst(x, y, color, count, speed, size) {
     for (let i = 0; i < count; i++) {
@@ -220,7 +234,7 @@
     p.y = cy + Math.sin(ang) * R0 * 0.5;
     p.vx = 0; p.vy = 0;
     p.aim = i === 0 ? 0 : Math.PI;
-    p.dashT = 0; p.dashCd = 0; p.dashQueued = false;
+    p.dashT = 0; p.dashCd = 0; p.dashQueued = false; p.effectId = 0;
     p.bracing = true; p.falling = false; p.fallT = 0; p.trailT = 0;
   }
 
@@ -263,7 +277,8 @@
   ]);
 
   function inputOf(i) {
-    const k = i === 0 ? KEYS_P1 : KEYS_P2;
+    if (state.online && !isMine(i)) return { x: 0, y: 0 };
+    const k = state.online ? KEYS_P1 : i === 0 ? KEYS_P1 : KEYS_P2;
     let x = (keys.has(k.right) ? 1 : 0) - (keys.has(k.left) ? 1 : 0);
     let y = (keys.has(k.down) ? 1 : 0) - (keys.has(k.up) ? 1 : 0);
     if (x && y) { x *= Math.SQRT1_2; y *= Math.SQRT1_2; }
@@ -322,8 +337,10 @@
     state.arena.r0 = R0;
     state.arena.r = R0;
     state.arena.shrink = 0;
+    state.fallen = -1;
     players.forEach(resetPlayer);
     particles.length = 0;
+    remoteSnap.prev = remoteSnap.next = null;
     updateHUD();
   }
 
@@ -374,9 +391,12 @@
       }
     } else if (state.mode === 'playing') {
       state.roundElapsed += dt;
-      const p = smooth(clamp((state.roundElapsed - 4) / 26, 0, 1));
-      state.arena.shrink = p;
-      state.arena.r = state.arena.r0 * (1 - 0.58 * p);
+      const guest = state.online && state.online.role === 'guest';
+      if (!guest) {
+        const p = smooth(clamp((state.roundElapsed - 4) / 26, 0, 1));
+        state.arena.shrink = p;
+        state.arena.r = state.arena.r0 * (1 - 0.58 * p);
+      }
 
       let remaining = dt;
       while (remaining > 0) {
@@ -384,12 +404,16 @@
         physics(step);
         remaining -= step;
       }
-      checkFalls();
-      if (state.mode === 'playing' && state.roundElapsed > 33) timeoutRound();
+      if (!guest) {
+        checkFalls();
+        if (state.mode === 'playing' && state.roundElapsed > 33) timeoutRound();
+      }
     } else if (state.mode === 'roundEnd') {
-      state.endT -= dt;
       settle(dt);
-      if (state.endT <= 0) endRound();
+      if (!state.online || state.online.role !== 'guest') {
+        state.endT -= dt;
+        if (state.endT <= 0) endRound();
+      }
     } else if (state.mode === 'matchEnd') {
       settle(dt);
     }
@@ -403,7 +427,7 @@
     const DASH_CD = 1.05;
 
     for (const p of players) {
-      if (p.falling) continue;
+      if (p.falling || !isMine(p.i)) continue;
       p.dashCd = Math.max(0, p.dashCd - dt);
 
       if (p.dashQueued) {
@@ -420,6 +444,7 @@
           p.aim = Math.atan2(dy, dx);
           p.dashT = DASH_T;
           p.dashCd = DASH_CD;
+          p.effectId += 1;
           p.bracing = false;
           Sound.dash();
           state.shake = Math.min(12, state.shake + 2.5);
@@ -491,21 +516,22 @@
     const imA = 1 / mA;
     const imB = 1 / mB;
     const tot = imA + imB;
+    const localA = isMine(a.i), localB = isMine(b.i);
+    const wA = localA ? imA / tot : 0;
+    const wB = localB ? imB / tot : 0;
 
-    a.x -= nx * overlap * (imA / tot);
-    a.y -= ny * overlap * (imA / tot);
-    b.x += nx * overlap * (imB / tot);
-    b.y += ny * overlap * (imB / tot);
+    a.x -= nx * overlap * wA;
+    a.y -= ny * overlap * wA;
+    b.x += nx * overlap * wB;
+    b.y += ny * overlap * wB;
 
     const vn = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
     if (vn <= 0) return;
 
     const e = 1.08;
     const j = (-(1 + e) * vn) / tot;
-    a.vx += j * imA * nx;
-    a.vy += j * imA * ny;
-    b.vx -= j * imB * nx;
-    b.vy -= j * imB * ny;
+    if (localA) { a.vx += j * imA * nx; a.vy += j * imA * ny; }
+    if (localB) { b.vx -= j * imB * nx; b.vy -= j * imB * ny; }
 
     const strength = clamp(vn / 900, 0.2, 1.4);
     const scale = R0 / 300;
@@ -559,6 +585,7 @@
     state.shake = Math.min(20, state.shake + 10);
 
     if (fallen.length === 2) {
+      state.fallen = -2;
       state.doubleOut = true;
       state.banner = {
         text: 'DOUBLE OUT', sub: 'NO POINT — REPLAY',
@@ -566,6 +593,7 @@
       };
     } else {
       const w = 1 - fallen[0].i;
+      state.fallen = fallen[0].i;
       state.doubleOut = false;
       state.scores[w] += 1;
       state.banner = {
@@ -583,6 +611,7 @@
     const d1 = Math.hypot(players[1].x - cx, players[1].y - cy);
     const loser = d0 >= d1 ? 0 : 1;
     const winner = 1 - loser;
+    state.fallen = loser;
     const p = players[loser];
     p.falling = true;
     p.fallT = 0;
@@ -609,6 +638,7 @@
 
   function settle(dt) {
     for (const p of players) {
+      if (!isMine(p.i)) continue;
       if (p.falling) {
         p.fallT += dt;
         p.x += p.vx * dt;
@@ -912,7 +942,8 @@
     const blink = Math.sin(t * 1.6 + p.i * 4.2) > 0.965;
     const ex = Math.cos(p.aim) * r * 0.07;
     const ey = Math.sin(p.aim) * r * 0.05;
-    const eyeR = r * 0.19;
+    // High-contrast eyes keep both fighters readable even during effects.
+    const eyeR = r * 0.22;
     for (const sx of [-1, 1]) {
       const x = sx * r * 0.33;
       const y = -r * 0.2;
@@ -924,10 +955,14 @@
         ctx.lineTo(x + eyeR, y);
         ctx.stroke();
       } else {
+        ctx.save();
+        ctx.shadowColor = 'rgba(255,255,255,0.7)';
+        ctx.shadowBlur = r * 0.22;
         ctx.fillStyle = '#f8feff';
         ctx.beginPath();
         ctx.arc(x, y, eyeR, 0, TAU);
         ctx.fill();
+        ctx.restore();
         ctx.fillStyle = '#08222c';
         ctx.beginPath();
         ctx.arc(x + ex, y + ey, eyeR * 0.5, 0, TAU);
@@ -1063,9 +1098,26 @@
     Sound.win();
     confetti();
     state.shake = 8;
+    if (state.online) {
+      el.againBtn.textContent = "BACK TO LOBBY";
+      window.dispatchEvent(new CustomEvent("sumo:finished"));
+      if (!endLeaveQueued) {
+        endLeaveQueued = true;
+        leaveTimer = setTimeout(() => {
+          leaveTimer = 0;
+          window.sumoLeave?.("Match over.");
+        }, 2500);
+      }
+    }
   }
 
   function togglePause() {
+    if (state.online) {
+      // pause lives in the shared room, so either player pauses both
+      if (state.mode === 'playing' || state.mode === 'countdown') window.sumoNet?.setPause?.(true);
+      else if (state.mode === 'paused') window.sumoNet?.setPause?.(false);
+      return;
+    }
     if (state.mode === 'playing' || state.mode === 'countdown') {
       state.pausedFrom = state.mode;
       state.mode = 'paused';
@@ -1080,9 +1132,92 @@
     Sound.init();
     const m = Sound.toggle();
     el.mute.textContent = m ? 'SOUND OFF' : 'SOUND ON';
+    if (mobileSoundButton) mobileSoundButton.textContent = m ? 'SOUND OFF' : 'SOUND ON';
+  }
+
+  function updateOrientationControl() {
+    if (!orientationButton) return;
+    orientationButton.textContent = window.innerHeight >= window.innerWidth ? 'LANDSCAPE' : 'PORTRAIT';
+  }
+
+  async function toggleOrientation() {
+    const target = window.innerHeight >= window.innerWidth ? 'landscape-primary' : 'portrait-primary';
+    try {
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen();
+      }
+      if (!screen.orientation?.lock) throw new Error('Orientation lock is unavailable');
+      await screen.orientation.lock(target);
+    } catch {
+      // iOS and several embedded browsers do not permit programmatic locking.
+      alert(`Please rotate your device to ${target.startsWith('landscape') ? 'landscape' : 'portrait'} mode.`);
+    }
+    updateOrientationControl();
+  }
+
+  function setupTouchControls() {
+    // Some mobile browsers report a "fine" primary pointer (for example when
+    // a phone has a stylus or Bluetooth mouse), so screen width is a fallback.
+    const touchFirst = window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth <= 900;
+    if (!touchFirst) return;
+    const controls = document.createElement('div');
+    controls.className = 'touch-controls';
+    controls.setAttribute('aria-label', 'Mobile game controls');
+    controls.innerHTML = `
+      <div class="touch-pad" aria-label="Move">
+        <button class="up" data-code="KeyW" aria-label="Move up">▲</button>
+        <button class="left" data-code="KeyA" aria-label="Move left">◀</button>
+        <button class="down" data-code="KeyS" aria-label="Move down">▼</button>
+        <button class="right" data-code="KeyD" aria-label="Move right">▶</button>
+      </div>
+      <div class="touch-actions">
+        <button class="settings" data-action="settings" aria-label="Open game settings">SETTINGS</button>
+        <button class="pause" data-code="KeyP" aria-label="Pause or resume">PAUSE</button>
+        <button class="dash" data-code="Space" aria-label="Dash">DASH</button>
+        <div class="touch-settings-panel hidden" aria-label="Game settings">
+          <button data-action="orientation" aria-label="Change screen orientation">LANDSCAPE</button>
+          <button data-action="sound" aria-label="Toggle sound">SOUND ON</button>
+        </div>
+      </div>`;
+    el.game.appendChild(controls);
+
+    orientationButton = controls.querySelector('[data-action="orientation"]');
+    mobileSoundButton = controls.querySelector('[data-action="sound"]');
+    const settingsButton = controls.querySelector('[data-action="settings"]');
+    const settingsPanel = controls.querySelector('.touch-settings-panel');
+    settingsButton.addEventListener('pointerdown', (event) => {
+      event.preventDefault();
+      settingsPanel.classList.toggle('hidden');
+    });
+    orientationButton.addEventListener('pointerdown', (event) => {
+      event.preventDefault();
+      toggleOrientation();
+    });
+    mobileSoundButton.addEventListener('pointerdown', (event) => {
+      event.preventDefault();
+      toggleMute();
+    });
+    updateOrientationControl();
+
+    for (const button of controls.querySelectorAll('[data-code]')) {
+      const code = button.dataset.code;
+      const release = () => window.dispatchEvent(new KeyboardEvent('keyup', { code }));
+      button.addEventListener('pointerdown', (event) => {
+        event.preventDefault();
+        button.setPointerCapture?.(event.pointerId);
+        window.dispatchEvent(new KeyboardEvent('keydown', { code }));
+      });
+      button.addEventListener('pointerup', release);
+      button.addEventListener('pointercancel', release);
+      button.addEventListener('lostpointercapture', release);
+    }
   }
 
   window.addEventListener('keydown', (e) => {
+    const tag = e.target?.tagName;
+    // The lobby sits on top of the canvas. Never let arena shortcuts consume
+    // text entry (notably Space/Enter) while a player is filling in a form.
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return;
     const c = e.code;
     if (BLOCK.has(c)) e.preventDefault();
     Sound.init();
@@ -1101,22 +1236,31 @@
       return;
     }
     if (state.mode === 'matchEnd') {
-      if (c === 'Space' || c === 'Enter' || c === 'KeyR') startMatch();
+      if (state.online) { if (c === 'Space' || c === 'Enter') window.sumoLeave?.("Match over."); }
+      else if (c === 'Space' || c === 'Enter' || c === 'KeyR') startMatch();
       return;
     }
     if (state.mode === 'paused') {
       if (c === 'Space' || c === 'Enter') togglePause();
       return;
     }
-    if (c === 'KeyR') { startMatch(); return; }
+    if (c === 'KeyR') { if (!state.online) startMatch(); return; }
 
     if (state.mode === 'playing') {
-      if (c === 'Space') players[0].dashQueued = true;
-      if (c === 'Enter' || c === 'ShiftRight') players[1].dashQueued = true;
+      if (state.online) {
+        if (c === 'Space') players[state.online.myIndex].dashQueued = true;
+      } else {
+        if (c === 'Space') players[0].dashQueued = true;
+        if (c === 'Enter' || c === 'ShiftRight') players[1].dashQueued = true;
+      }
     }
   });
 
-  window.addEventListener('keyup', (e) => keys.delete(e.code));
+  window.addEventListener('keyup', (e) => {
+    const tag = e.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return;
+    keys.delete(e.code);
+  });
 
   window.addEventListener('blur', () => {
     keys.clear();
@@ -1128,11 +1272,168 @@
   });
 
   el.startBtn.addEventListener('click', (e) => { e.currentTarget.blur(); startMatch(); });
-  el.againBtn.addEventListener('click', (e) => { e.currentTarget.blur(); startMatch(); });
+  el.againBtn.addEventListener('click', (e) => { e.currentTarget.blur(); state.online ? window.sumoLeave?.("Match over.") : startMatch(); });
   el.resumeBtn.addEventListener('click', (e) => { e.currentTarget.blur(); togglePause(); });
-  el.restartBtn.addEventListener('click', (e) => { e.currentTarget.blur(); startMatch(); });
+  el.restartBtn.addEventListener('click', (e) => { e.currentTarget.blur(); state.online ? window.sumoLeave?.("You left the match.") : startMatch(); });
   el.mute.addEventListener('click', (e) => { e.currentTarget.blur(); toggleMute(); });
-  window.addEventListener('resize', resize);
+  window.addEventListener('resize', () => { resize(); updateOrientationControl(); });
+  setupTouchControls();
+
+  function bannerCode() {
+    if (!state.banner) return "";
+    if (state.banner.text === 'DOUBLE OUT') return 'D';
+    if (state.banner.text === 'TIME UP') return 'T';
+    return 'S';
+  }
+
+  function applyMatch(m) {
+    if (!state.online || state.online.role !== 'guest' || state.mode === 'paused') return;
+    if (m.m !== state.mode) {
+      if (m.m === 'countdown') beginRound();
+      state.mode = m.m;
+      if (m.m === 'roundEnd') {
+        if (m.f >= 0) {
+          const p = players[m.f];
+          p.falling = true;
+          p.fallT = 0;
+          const dx = p.x - cx, dy = p.y - cy, d = Math.hypot(dx, dy) || 1;
+          p.vx += (dx / d) * 70;
+          p.vy += (dy / d) * 70;
+          spawnBurst(p.x, p.y, p.cfg.color, 24, 250 * (R0 / 300), 3);
+          Sound.fall();
+          state.shake = Math.min(20, state.shake + 10);
+        }
+        const w = CFG[m.w] || CFG[0];
+        state.banner = m.n === 'D'
+          ? { text: 'DOUBLE OUT', sub: 'NO POINT — REPLAY', color: '#ffd166', t: 0, dur: 1.7 }
+          : m.n === 'T'
+            ? { text: 'TIME UP', sub: w.label + ' TAKES THE ROUND', color: w.color, t: 0, dur: 1.7 }
+            : { text: w.label + ' SCORES', sub: 'ROUND ' + m.r, color: w.color, t: 0, dur: 1.7 };
+        if (m.w >= 0 && m.n !== 'D') {
+          const winner = players[m.w];
+          spawnBurst(winner.x, winner.y, winner.cfg.color, 18, 180 * (R0 / 300), 2.5);
+          Sound.score();
+        }
+        if (m.n === 'D') {
+          spawnBurst(cx, cy, '#ffd166', 20, 180 * (R0 / 300), 2.5);
+          state.shake = Math.min(20, state.shake + 8);
+        }
+      }
+      if (m.m === 'matchEnd') { state.winner = m.w; showEnd(m.w); }
+    }
+    state.round = m.r;
+    state.scores = [m.a, m.b];
+    state.fallen = m.f;
+    state.winner = m.w;
+    state.arena.shrink = clamp(m.k, 0, 1);
+    state.arena.r0 = R0;
+    state.arena.r = R0 * (1 - 0.58 * state.arena.shrink);
+    updateHUD();
+  }
+
+  function interpOpponent() {
+    if (!remoteSnap.next) return;
+    const opp = players[1 - state.online.myIndex];
+    const s = remoteSnap.next, p = remoteSnap.prev || s;
+    const t = performance.now() - 60;
+    const a = s.t > p.t ? clamp((t - p.t) / (s.t - p.t), 0, 1) : 1;
+    const lerp = (lo, hi) => lo + (hi - lo) * a;
+    opp.x = fromNetPos(lerp(p.x, s.x), cx);
+    opp.y = fromNetPos(lerp(p.y, s.y), cy);
+    opp.vx = fromNet(s.vx);
+    opp.vy = fromNet(s.vy);
+    opp.aim = lerp(p.aim, s.aim);
+    opp.dashT = s.d ? 0.12 : 0;
+    opp.bracing = s.b;
+    // The local simulation only creates trails for its own fighter. Rebuild a
+    // lightweight matching trail here for the remote fighter.
+    const now = performance.now();
+    if (s.d && now - lastRemoteTrailAt >= 18) {
+      lastRemoteTrailAt = now;
+      particles.push({
+        kind: 'trail', x: opp.x - opp.vx * 0.004, y: opp.y - opp.vy * 0.004,
+        vx: -opp.vx * 0.1 + (Math.random() - 0.5) * 40,
+        vy: -opp.vy * 0.1 + (Math.random() - 0.5) * 40,
+        life: 0.3, max: 0.3, size: opp.r * 0.55,
+        color: opp.cfg.light, drag: 2,
+      });
+    }
+  }
+
+  function showRemoteDashEffect(v) {
+    const opponent = players[1 - state.online.myIndex];
+    const x = fromNetPos(v.x, cx), y = fromNetPos(v.y, cy);
+    const aim = Number.isFinite(v.a) ? v.a : opponent.aim;
+    spawnBurst(
+      x - Math.cos(aim) * opponent.r * 0.8,
+      y - Math.sin(aim) * opponent.r * 0.8,
+      opponent.cfg.light, 10, 140 * (R0 / 300), 2.5,
+    );
+    state.shake = Math.min(12, state.shake + 2.5);
+    Sound.dash();
+  }
+
+  window.addEventListener('sumo:start', (e) => {
+    const d = e.detail;
+    clearTimeout(leaveTimer);
+    leaveTimer = 0;
+    state.online = { ...d, myIndex: d.role === 'host' ? 0 : 1 };
+    remoteSnap.prev = remoteSnap.next = null;
+    lastRemoteDashEffect = 0;
+    lastRemoteTrailAt = 0;
+    lastStateWrite = lastMatchWrite = 0;
+    endLeaveQueued = false;
+    hide(el.start); hide(el.end); hide(el.pause);
+    startMatch();
+  });
+
+  window.addEventListener('sumo:match', (e) => applyMatch(e.detail));
+
+  window.addEventListener('sumo:pause', (e) => {
+    if (!state.online) return;
+    const pause = e.detail;
+    if (pause && (state.mode === 'playing' || state.mode === 'countdown')) {
+      state.pausedFrom = state.mode;
+      state.mode = 'paused';
+      const pausedByMe = pause.by === state.online.role;
+      if (el.pauseNote) el.pauseNote.textContent = pausedByMe
+        ? 'You paused the match. Press P to resume for both players.'
+        : `Player ${pause.by === 'host' ? '1' : '2'} paused the match. Press P to resume for both players.`;
+      show(el.pause);
+    } else if (!pause && state.mode === 'paused') {
+      state.mode = state.pausedFrom || 'playing';
+      if (el.pauseNote) el.pauseNote.innerHTML = 'Press <kbd>P</kbd> to resume.';
+      hide(el.pause);
+    }
+  });
+
+  window.addEventListener('sumo:opponent', (e) => {
+    const v = e.detail;
+    if (!v || !state.online) return;
+    const snap = { x: v.x, y: v.y, vx: v.vx, vy: v.vy, a: v.a, d: !!v.d, b: !!v.b, t: performance.now() };
+    remoteSnap.prev = remoteSnap.next || snap;
+    remoteSnap.next = snap;
+    if (Number.isInteger(v.e) && v.e > 0 && v.e !== lastRemoteDashEffect) {
+      lastRemoteDashEffect = v.e;
+      showRemoteDashEffect(v);
+    }
+  });
+
+  window.addEventListener('sumo:opponent-left', () => {
+    if (!state.online) return;
+    hide(el.end); hide(el.pause);
+    state.mode = 'lobby';
+  });
+
+  window.addEventListener('sumo:stop', () => {
+    clearTimeout(leaveTimer);
+    leaveTimer = 0;
+    state.online = null;
+    state.mode = 'lobby';
+    hide(el.start); hide(el.end); hide(el.pause);
+    el.game.classList.add('menu-open');
+    particles.length = 0;
+  });
 
   let lastTime = performance.now();
   function frame(now) {
@@ -1142,10 +1443,30 @@
       state.time += dt;
       update(dt);
     }
+    if (state.online && state.mode !== 'paused' && window.sumoNet) {
+      interpOpponent();
+      if (now - lastStateWrite >= 50 && (state.mode === 'countdown' || state.mode === 'playing' || state.mode === 'roundEnd')) {
+        lastStateWrite = now;
+        const p = players[state.online.myIndex];
+        window.sumoNet.writeOwn({
+          x: toNetPos(p.x, cx), y: toNetPos(p.y, cy), vx: toNet(p.vx), vy: toNet(p.vy),
+          a: +p.aim.toFixed(2), d: p.dashT > 0, b: p.bracing, e: p.effectId,
+        });
+      }
+      const live = state.mode === 'countdown' || state.mode === 'playing' || state.mode === 'roundEnd' || state.mode === 'matchEnd';
+      if (state.online.role === 'host' && live && now - lastMatchWrite >= 100) {
+        lastMatchWrite = now;
+        window.sumoNet.writeMatch({
+          m: state.mode, r: state.round, a: state.scores[0], b: state.scores[1],
+          k: +state.arena.shrink.toFixed(3), f: state.fallen, w: state.winner, n: bannerCode(),
+        });
+      }
+    }
     render(state.time);
     requestAnimationFrame(frame);
   }
 
+  if (document.getElementById('lobbyUi')) { state.mode = 'lobby'; hide(el.start); }
   buildPips();
   resize();
   players.forEach(resetPlayer);
