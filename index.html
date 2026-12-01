@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sumo Arena — 2-Player Browser Game</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="game" class="menu-open">
+    <canvas id="arena" aria-label="Sumo Arena game area"></canvas>
+    <div class="vignette"></div>
+
+    <header class="hud">
+      <div class="player-card p1">
+        <div class="pc-name">PLAYER 1 <span class="tag">CYAN</span></div>
+        <div class="pc-keys">WASD · <b>SPACE</b> dash</div>
+        <div class="pips" id="pips1"></div>
+      </div>
+      <div class="hud-center">
+        <div class="round-label" id="roundLabel">ROUND 1</div>
+        <div class="first-to">FIRST TO 5</div>
+      </div>
+      <div class="player-card p2">
+        <div class="pc-name"><span class="tag">PINK</span> PLAYER 2</div>
+        <div class="pc-keys">ARROWS · <b>ENTER</b> dash</div>
+        <div class="pips" id="pips2"></div>
+      </div>
+    </header>
+
+    <div class="hintbar">
+      <kbd>P</kbd> pause <span>·</span> <kbd>R</kbd> restart <span>·</span> hold still to <b>brace</b>
+    </div>
+    <button class="mute" id="muteBtn" type="button" aria-label="Toggle sound">SOUND ON</button>
+
+    <div class="overlay" id="startScreen">
+      <div class="panel">
+        <div class="eyebrow">Two players · one keyboard</div>
+        <h1>SUMO<span>ARENA</span></h1>
+        <p class="tagline">Shove your rival out of the shrinking ring. First to 5 rounds takes the match.</p>
+
+        <div class="controls">
+          <div class="ctrl p1">
+            <h3>PLAYER 1</h3>
+            <div class="row"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>move</span></div>
+            <div class="row"><kbd>SPACE</kbd><span>dash / shove</span></div>
+          </div>
+          <div class="vs">VS</div>
+          <div class="ctrl p2">
+            <h3>PLAYER 2</h3>
+            <div class="row"><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd><span>move</span></div>
+            <div class="row"><kbd>ENTER</kbd><span>dash / shove</span></div>
+          </div>
+        </div>
+
+        <p class="tips">Dash to slam · Hold still to <b>brace</b> and gain weight · The ring shrinks — don't get pushed off</p>
+        <button class="cta" id="startBtn" type="button">START MATCH <kbd>SPACE</kbd></button>
+      </div>
+    </div>
+
+    <div class="overlay hidden" id="endScreen">
+      <div class="panel small">
+        <div class="eyebrow" id="endEyebrow">MATCH OVER</div>
+        <h2 class="end-title" id="endTitle">CYAN WINS</h2>
+        <div class="final-score">
+          <span id="endScore1" class="p1c">0</span><em>—</em><span id="endScore2" class="p2c">0</span>
+        </div>
+        <button class="cta" id="againBtn" type="button">PLAY AGAIN <kbd>SPACE</kbd></button>
+      </div>
+    </div>
+
+    <div class="overlay hidden" id="pauseScreen">
+      <div class="panel small">
+        <div class="eyebrow">Take a breath</div>
+        <h2>PAUSED</h2>
+        <p class="tagline">Press <kbd>P</kbd> to resume.</p>
+        <div class="btn-row">
+          <button class="ghost" id="resumeBtn" type="button">Resume</button>
+          <button class="ghost" id="restartBtn" type="button">Restart match</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>
