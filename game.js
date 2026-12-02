@@ -1,9 +1,10 @@
-/* Sumo Arena — 2-player browser game */
+/* Sumo Arena — 2 to 10 player browser game */
 (() => {
   'use strict';
 
   const TAU = Math.PI * 2;
-  const WIN_SCORE = 5;
+  const MAX_PLAYERS = 10;
+  const DEFAULT_ROUNDS = 3;
 
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const smooth = (t) => t * t * (3 - 2 * t);
@@ -18,26 +19,41 @@
     const r = Math.round(((pa >> 16) & 255) * (1 - t) + ((pb >> 16) & 255) * t);
     const g = Math.round(((pa >> 8) & 255) * (1 - t) + ((pb >> 8) & 255) * t);
     const bl = Math.round((pa & 255) * (1 - t) + (pb & 255) * t);
-    return `rgb(${r},${g},${bl})`;
+    return `#${((1 << 24) | (r << 16) | (g << 8) | bl).toString(16).slice(1)}`;
   };
+  const shade = (hex, t) => (t >= 0 ? mix(hex, '#ffffff', t) : mix(hex, '#000000', -t));
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const toNet = (v) => Math.round(v / (R0 / 300));
+  const toNetPos = (v, center) => Math.round(((v - center) / R0) * 300);
+  const fromNet = (v) => (Number(v) || 0) * (R0 / 300);
+  const fromNetPos = (v, center) => center + ((Number(v) || 0) / 300) * R0;
 
-  const CFG = [
-    {
-      name: 'PLAYER 1', label: 'CYAN',
-      color: '#38e1ff', light: '#c2f7ff', mid: '#22d3ee', dark: '#0e7490', belt: '#062f3d',
-    },
-    {
-      name: 'PLAYER 2', label: 'PINK',
-      color: '#ff5d8f', light: '#ffd6e2', mid: '#fb7185', dark: '#be123c', belt: '#3f0717',
-    },
+  const FFA_COLORS = [
+    '#38e1ff', '#ff5d8f', '#ffd166', '#7cf29b', '#c4b5fd',
+    '#fb923c', '#5eead4', '#f472b6', '#a3e635', '#93c5fd',
   ];
+  const TEAM_COLORS = { a: '#38e1ff', b: '#ff5d8f' };
+  const TEAM_NAMES = { a: 'TEAM A', b: 'TEAM B' };
+
+  const cfgOf = (hex) => ({
+    color: hex,
+    light: mix(hex, '#ffffff', 0.48),
+    mid: mix(hex, '#ffffff', 0.1),
+    dark: mix(hex, '#000000', 0.42),
+    belt: mix(hex, '#000000', 0.68),
+  });
 
   const state = {
-    mode: 'menu', // menu | countdown | playing | roundEnd | matchEnd | paused
+    mode: 'menu', // menu | countdown | playing | roundEnd | matchEnd | paused | lobby
     time: 0,
     round: 1,
-    scores: [0, 0],
-    winner: -1,
+    totalRounds: DEFAULT_ROUNDS,
+    gameMode: 'ffa', // ffa | team
+    suddenDeath: false,
+    scores: {},
+    teamScores: { a: 0, b: 0 },
+    winner: '',
+    roundWinner: '',
     arena: { r0: 300, r: 300, shrink: 0 },
     roundElapsed: 0,
     countT: 0,
@@ -49,8 +65,12 @@
     muted: false,
     doubleOut: false,
     online: null,
-    names: null,
-    fallen: -1,
+    local: false,
+    players: [],
+    fallenMask: 0,
+    pausedFrom: 'playing',
+    matchOver: false,
+    playerR: 24,
   };
 
   const el = {
@@ -60,16 +80,18 @@
     end: document.getElementById('endScreen'),
     pause: document.getElementById('pauseScreen'),
     pauseNote: document.getElementById('pauseNote'),
-    round: document.getElementById('roundLabel'),
-    pips: [document.getElementById('pips1'), document.getElementById('pips2')],
-    pcNames: [document.getElementById('pcName1'), document.getElementById('pcName2')],
     endTitle: document.getElementById('endTitle'),
-    endScores: [document.getElementById('endScore1'), document.getElementById('endScore2')],
+    resultsBody: document.getElementById('resultsBody'),
+    lbRound: document.getElementById('lbRound'),
+    lbMode: document.getElementById('lbMode'),
+    lbBody: document.getElementById('lbBody'),
     mute: document.getElementById('muteBtn'),
     startBtn: document.getElementById('startBtn'),
     againBtn: document.getElementById('againBtn'),
     resumeBtn: document.getElementById('resumeBtn'),
     restartBtn: document.getElementById('restartBtn'),
+    localMode: document.getElementById('localMode'),
+    localRounds: document.getElementById('localRounds'),
   };
 
   const ctx = el.canvas.getContext('2d');
@@ -163,13 +185,11 @@
     },
 
     score() {
-      [523, 784, 1046].forEach((f, i) =>
-        this.tone(f, 0.2, { type: 'triangle', vol: 0.11, delay: i * 0.1 }));
+      [523, 784, 1046].forEach((f, i) => this.tone(f, 0.2, { type: 'triangle', vol: 0.11, delay: i * 0.1 }));
     },
 
     win() {
-      [523, 659, 784, 1046, 1318].forEach((f, i) =>
-        this.tone(f, 0.3, { type: 'triangle', vol: 0.1, delay: i * 0.09 }));
+      [523, 659, 784, 1046, 1318].forEach((f, i) => this.tone(f, 0.3, { type: 'triangle', vol: 0.1, delay: i * 0.09 }));
     },
 
     toggle() {
@@ -183,8 +203,7 @@
   /* ---------------- Canvas, stars, particles, players ---------------- */
 
   const stars = Array.from({ length: 90 }, () => ({
-    x: Math.random(),
-    y: Math.random(),
+    x: Math.random(), y: Math.random(),
     z: 0.3 + Math.random() * 0.7,
     phase: Math.random() * TAU,
     speed: 0.4 + Math.random() * 1.2,
@@ -192,53 +211,107 @@
 
   const particles = [];
 
-  function makePlayer(i) {
-    return {
-      i, cfg: CFG[i],
+  function makePlayer(rec, slot, local) {
+    const p = {
+      i: slot, slot, uid: rec.uid, name: rec.name || `PLAYER ${slot + 1}`,
+      team: rec.team || null, host: !!rec.host, ready: !!rec.ready,
+      baseColor: rec.color || FFA_COLORS[slot % FFA_COLORS.length],
+      color: rec.color || FFA_COLORS[slot % FFA_COLORS.length],
+      local: !!local,
       x: 0, y: 0, vx: 0, vy: 0, r: 24,
-      aim: i === 0 ? 0 : Math.PI,
-      dashT: 0, dashCd: 0, dashQueued: false, effectId: 0,
+      aim: 0, dashT: 0, dashCd: 0, dashQueued: false, effectId: 0,
       bracing: true, falling: false, fallT: 0, trailT: 0,
+      eliminated: false, survived: 0,
+      snap: { prev: null, next: null },
+      lastDashEffect: 0, lastTrailAt: 0,
     };
+    p.cfg = cfgOf(p.color);
+    return p;
   }
 
-  const players = [makePlayer(0), makePlayer(1)];
-
-  // Online: local player is simulated; the opponent is interpolated from database snapshots.
-  const remoteSnap = { prev: null, next: null };
-  let lastRemoteDashEffect = 0, lastRemoteTrailAt = 0, orientationButton = null, mobileSoundButton = null;
-  let lastStateWrite = 0, lastMatchWrite = 0;
-  const isMine = (i) => !state.online || i === state.online.myIndex;
-  // positions are sent relative to the arena centre so screens of different sizes agree
-  const toNet = (v) => Math.round((v / R0) * 300);
-  const toNetPos = (v, c) => Math.round(((v - c) / R0) * 300);
-  const fromNet = (v) => (v / 300) * R0;
-  const fromNetPos = (v, c) => c + (v / 300) * R0;
-
-  function spawnBurst(x, y, color, count, speed, size) {
-    for (let i = 0; i < count; i++) {
-      const a = Math.random() * TAU;
-      const s = speed * (0.25 + Math.random() * 0.95);
-      const life = 0.28 + Math.random() * 0.45;
-      particles.push({
-        kind: 'spark', x, y,
-        vx: Math.cos(a) * s, vy: Math.sin(a) * s,
-        life, max: life, size: (size || 3) * (0.5 + Math.random()),
-        color, drag: 3,
-      });
+  function applyColors() {
+    if (state.gameMode === 'team') {
+      for (const team of ['a', 'b']) {
+        const members = state.players.filter((p) => p.team === team).sort((a, b) => a.uid.localeCompare(b.uid));
+        members.forEach((p, i) => {
+          const t = members.length <= 1 ? 0 : (i / (members.length - 1) - 0.5) * 0.56;
+          p.color = shade(TEAM_COLORS[team], t);
+          p.cfg = cfgOf(p.color);
+        });
+      }
+    } else {
+      for (const p of state.players) {
+        p.color = p.baseColor;
+        p.cfg = cfgOf(p.color);
+      }
     }
-    if (particles.length > 900) particles.splice(0, particles.length - 900);
   }
 
-  function resetPlayer(p, i) {
-    p.r = R0 * 0.088;
-    const ang = i === 0 ? Math.PI : 0;
-    p.x = cx + Math.cos(ang) * R0 * 0.5;
-    p.y = cy + Math.sin(ang) * R0 * 0.5;
+  function setRoster(list, myUid, preserveSlots = false) {
+    const old = new Map(state.players.map((p) => [p.uid, p]));
+    const used = new Set();
+    if (preserveSlots) for (const p of state.players) if (list.some((r) => r.uid === p.uid)) used.add(p.slot);
+    const next = [];
+    list.forEach((rec, index) => {
+      let p = old.get(rec.uid);
+      if (!p) {
+        let slot = preserveSlots ? 0 : index;
+        if (preserveSlots) while (used.has(slot)) slot++;
+        used.add(slot);
+        p = makePlayer(rec, slot, false);
+      }
+      p.name = rec.name || p.name;
+      p.team = rec.team || null;
+      p.host = !!rec.host;
+      p.ready = !!rec.ready;
+      p.baseColor = rec.color || p.baseColor;
+      p.local = state.local ? rec.local !== false : rec.uid === myUid;
+      next.push(p);
+    });
+    state.players = next;
+    for (const p of next) if (!(p.uid in state.scores)) state.scores[p.uid] = 0;
+    applyColors();
+    state.playerR = playerRadius(next.length);
+    for (const p of next) if (!p.falling) p.r = state.playerR;
+    updateHUD();
+  }
+
+  function playerRadius(n) {
+    return R0 * (n <= 2 ? 0.092 : n <= 4 ? 0.084 : n <= 6 ? 0.077 : n <= 8 ? 0.071 : 0.066);
+  }
+
+  function resetPlayer(p) {
+    p.r = state.playerR;
     p.vx = 0; p.vy = 0;
-    p.aim = i === 0 ? 0 : Math.PI;
     p.dashT = 0; p.dashCd = 0; p.dashQueued = false; p.effectId = 0;
     p.bracing = true; p.falling = false; p.fallT = 0; p.trailT = 0;
+    p.eliminated = false;
+  }
+
+  function spawnPlayers() {
+    const list = state.players.slice().sort((a, b) => a.slot - b.slot);
+    const dist = R0 * 0.52;
+    if (state.gameMode === 'team') {
+      for (const team of ['a', 'b']) {
+        const members = list.filter((p) => p.team === team);
+        const base = team === 'a' ? Math.PI : 0;
+        const step = members.length <= 1 ? 0 : Math.min(0.42, (Math.PI * 0.82) / members.length);
+        members.forEach((p, j) => {
+          const ang = base + (j - (members.length - 1) / 2) * step;
+          p.x = cx + Math.cos(ang) * dist;
+          p.y = cy + Math.sin(ang) * dist;
+          p.aim = Math.atan2(cy - p.y, cx - p.x);
+        });
+      }
+    } else {
+      const n = Math.max(1, list.length);
+      list.forEach((p, i) => {
+        const ang = Math.PI + (i / n) * TAU;
+        p.x = cx + Math.cos(ang) * dist;
+        p.y = cy + Math.sin(ang) * dist;
+        p.aim = Math.atan2(cy - p.y, cx - p.x);
+      });
+    }
   }
 
   function resize() {
@@ -257,7 +330,7 @@
 
     if (oldR0 > 0) {
       const f = R0 / oldR0;
-      for (const p of players) {
+      for (const p of state.players) {
         p.x = cx + (p.x - oldCx) * f;
         p.y = cy + (p.y - oldCy) * f;
         p.vx *= f; p.vy *= f;
@@ -266,73 +339,149 @@
       state.arena.r *= f;
     }
     state.arena.r0 = R0;
-    if (state.mode === 'menu') players.forEach(resetPlayer);
+    state.playerR = playerRadius(state.players.length || 2);
+    if (state.mode === 'menu') {
+      state.players.forEach(resetPlayer);
+      spawnPlayers();
+    }
+  }
+
+  function spawnBurst(x, y, color, count, speed, size) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * TAU;
+      const s = speed * (0.25 + Math.random() * 0.95);
+      const life = 0.28 + Math.random() * 0.45;
+      particles.push({
+        kind: 'spark', x, y,
+        vx: Math.cos(a) * s, vy: Math.sin(a) * s,
+        life, max: life, size: (size || 3) * (0.5 + Math.random()),
+        color, drag: 3,
+      });
+    }
+    if (particles.length > 900) particles.splice(0, particles.length - 900);
   }
 
   /* ---------------- Input ---------------- */
 
   const keys = new Set();
-  const touchInput = { x: 0, y: 0 }; // analog joystick for local/touch player
+  const touchInput = { x: 0, y: 0 };
   const KEYS_P1 = { up: 'KeyW', left: 'KeyA', down: 'KeyS', right: 'KeyD' };
   const KEYS_P2 = { up: 'ArrowUp', left: 'ArrowLeft', down: 'ArrowDown', right: 'ArrowRight' };
-  const BLOCK = new Set([
-    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-    'Space', 'Enter', 'ShiftRight',
-  ]);
+  const BLOCK = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Enter', 'ShiftRight']);
 
-  function inputOf(i) {
-    if (state.online && !isMine(i)) return { x: 0, y: 0 };
-    const local = state.online ? isMine(i) : i === 0;
-    if (local && (touchInput.x || touchInput.y)) {
-      return { x: touchInput.x, y: touchInput.y };
-    }
-    const k = state.online ? KEYS_P1 : i === 0 ? KEYS_P1 : KEYS_P2;
+  function inputOf(p) {
+    if (!p || !p.local) return { x: 0, y: 0 };
+    if ((!state.local || p.slot === 0) && (touchInput.x || touchInput.y)) return { x: touchInput.x, y: touchInput.y };
+    const k = state.online ? KEYS_P1 : p.slot === 0 ? KEYS_P1 : KEYS_P2;
     let x = (keys.has(k.right) ? 1 : 0) - (keys.has(k.left) ? 1 : 0);
     let y = (keys.has(k.down) ? 1 : 0) - (keys.has(k.up) ? 1 : 0);
     if (x && y) { x *= Math.SQRT1_2; y *= Math.SQRT1_2; }
     return { x, y };
   }
 
-  /* ---------------- Match flow ---------------- */
+  /* ---------------- HUD and leaderboard ---------------- */
 
-  const show = (n) => n.classList.remove('hidden');
-  const hide = (n) => n.classList.add('hidden');
+  function scoreOf(uid) {
+    const n = Number(state.scores[uid]);
+    return Number.isFinite(n) ? n : 0;
+  }
 
-  function buildPips() {
-    for (const box of el.pips) {
-      box.innerHTML = '';
-      for (let j = 0; j < WIN_SCORE; j++) {
-        const s = document.createElement('span');
-        s.className = 'pip';
-        box.appendChild(s);
-      }
+  function roundLabel() {
+    if (state.suddenDeath) return 'SUDDEN DEATH';
+    if (state.mode === 'matchEnd') return 'FINAL RESULT';
+    return `ROUND ${state.round} / ${state.totalRounds}`;
+  }
+
+  function renderLeaderboard() {
+    if (!el.lbBody) return;
+    const teamMode = state.gameMode === 'team';
+    if (el.lbRound) el.lbRound.textContent = roundLabel();
+    if (el.lbMode) el.lbMode.textContent = teamMode ? 'TEAM MATCH' : 'FREE-FOR-ALL';
+    if (!state.players.length) { el.lbBody.innerHTML = ''; return; }
+
+    if (!teamMode) {
+      const rows = state.players.slice().sort((a, b) =>
+        scoreOf(b.uid) - scoreOf(a.uid) || a.name.localeCompare(b.name));
+      el.lbBody.innerHTML = rows.map((p, i) => `<div class="lb-row${state.online && p.local ? ' is-local' : ''}${p.eliminated ? ' is-eliminated' : ''}">
+        <span class="lb-rank">${i + 1}</span>
+        <span class="lb-dot" style="color:${p.cfg.color};background:${p.cfg.color}"></span>
+        <span class="lb-name">${esc(p.name)}</span>
+        <span class="lb-score">${scoreOf(p.uid)}</span>
+      </div>`).join('');
+      return;
     }
+
+    const members = (team) => state.players.filter((p) => p.team === team)
+      .sort((a, b) => a.slot - b.slot);
+    el.lbBody.innerHTML = ['a', 'b'].map((team) => {
+      const list = members(team);
+      const players = list.map((p) => `<div class="lb-team-player${state.online && p.local ? ' is-local' : ''}${p.eliminated ? ' is-eliminated' : ''}">
+        <span class="lb-dot" style="color:${p.cfg.color};background:${p.cfg.color}"></span>
+        <span class="lb-name">${esc(p.name)}</span>
+        <span class="lb-state">${p.eliminated ? 'OUT' : 'ALIVE'}</span>
+      </div>`).join('');
+      return `<div class="lb-team" style="--team:${TEAM_COLORS[team]}">
+        <span>${TEAM_NAMES[team]}</span><span class="lb-team-score">${state.teamScores[team]}</span>
+      </div>${players}`;
+    }).join('');
   }
 
   function updateHUD() {
-    el.round.textContent = 'ROUND ' + state.round;
-    for (let i = 0; i < 2; i++) {
-      const kids = el.pips[i].children;
-      for (let j = 0; j < kids.length; j++) {
-        kids[j].classList.toggle('on', j < state.scores[i]);
-      }
-    }
+    renderLeaderboard();
   }
 
-  function startMatch() {
+  /* ---------------- Match flow ---------------- */
+
+  const show = (n) => n?.classList.remove('hidden');
+  const hide = (n) => n?.classList.add('hidden');
+  const authority = () => !state.online || !!state.online.isHost;
+
+  function startConfigured(detail) {
     Sound.init();
-    state.scores = [0, 0];
+    state.online = detail.local ? null : {
+      code: detail.code,
+      role: detail.role,
+      isHost: detail.role === 'host',
+      me: detail.me || null,
+      statePath: detail.statePath,
+    };
+    state.local = !!detail.local;
+    state.gameMode = detail.settings?.mode === 'team' ? 'team' : 'ffa';
+    state.totalRounds = clamp(parseInt(detail.settings?.rounds, 10) || DEFAULT_ROUNDS, 1, 10);
+    state.scores = {};
+    state.teamScores = { a: 0, b: 0 };
     state.round = 1;
-    state.winner = -1;
+    state.suddenDeath = false;
+    state.matchOver = false;
+    state.winner = '';
+    state.roundWinner = '';
     state.banner = null;
-    state.doubleOut = false;
     state.shake = 0;
+    const list = (detail.players || []).slice(0, MAX_PLAYERS).map((p, i) => ({
+      ...p, uid: p.uid || `player-${i + 1}`,
+    }));
+    state.players = [];
+    setRoster(list, detail.me?.uid || list[0]?.uid, false);
     hide(el.start);
     hide(el.end);
     hide(el.pause);
     el.game.classList.remove('menu-open');
     beginRound();
     updateHUD();
+  }
+
+  function startLocal() {
+    const mode = el.localMode?.value === 'team' ? 'team' : 'ffa';
+    const rounds = clamp(parseInt(el.localRounds?.value, 10) || DEFAULT_ROUNDS, 1, 10);
+    const players = [
+      { uid: 'local-1', name: 'PLAYER 1', color: FFA_COLORS[0], team: mode === 'team' ? 'a' : null, local: true },
+      { uid: 'local-2', name: 'PLAYER 2', color: FFA_COLORS[1], team: mode === 'team' ? 'b' : null, local: true },
+    ];
+    startConfigured({
+      local: true, players,
+      settings: { mode, rounds, maxPlayers: 2 },
+      me: { uid: 'local-1', name: 'PLAYER 1' },
+    });
   }
 
   function beginRound() {
@@ -346,32 +495,27 @@
     state.arena.r0 = R0;
     state.arena.r = R0;
     state.arena.shrink = 0;
-    state.fallen = -1;
-    players.forEach(resetPlayer);
+    state.fallenMask = 0;
+    state.doubleOut = false;
+    state.roundWinner = '';
+    state.survivorsAwarded = false;
+    state.playerR = playerRadius(state.players.length);
+    for (const p of state.players) {
+      resetPlayer(p);
+      p.snap.prev = p.snap.next = null;
+      p.lastDashEffect = 0;
+      p.lastTrailAt = 0;
+    }
+    spawnPlayers();
     particles.length = 0;
-    remoteSnap.prev = remoteSnap.next = null;
     updateHUD();
   }
 
-  function endRound() {
-    if (state.doubleOut) {
-      state.doubleOut = false;
-      beginRound();
-      return;
-    }
-    if (state.scores[0] >= WIN_SCORE || state.scores[1] >= WIN_SCORE) {
-      const w = state.scores[0] >= WIN_SCORE ? 0 : 1;
-      state.winner = w;
-      state.mode = 'matchEnd';
-      state.banner = null;
-      showEnd(w);
-    } else {
-      state.round += 1;
-      beginRound();
-    }
+  function awardSurvivors() {
+    if (state.survivorsAwarded) return;
+    state.survivorsAwarded = true;
+    for (const p of state.players) if (!p.eliminated) p.survived++;
   }
-
-  /* ---------------- Simulation ---------------- */
 
   function update(dt) {
     state.shake = Math.max(0, state.shake * Math.exp(-7 * dt));
@@ -403,8 +547,7 @@
       }
     } else if (state.mode === 'playing') {
       state.roundElapsed += dt;
-      const guest = state.online && state.online.role === 'guest';
-      if (!guest) {
+      if (authority()) {
         const p = smooth(clamp((state.roundElapsed - 4) / 26, 0, 1));
         state.arena.shrink = p;
         state.arena.r = state.arena.r0 * (1 - 0.58 * p);
@@ -416,20 +559,22 @@
         physics(step);
         remaining -= step;
       }
-      if (!guest) {
+      if (authority()) {
         checkFalls();
-        if (state.mode === 'playing' && state.roundElapsed > 33) timeoutRound();
+        if (state.mode === 'playing' && state.roundElapsed > 40) timeoutRound();
       }
     } else if (state.mode === 'roundEnd') {
       settle(dt);
-      if (!state.online || state.online.role !== 'guest') {
+      if (authority()) {
         state.endT -= dt;
-        if (state.endT <= 0) endRound();
+        if (state.endT <= 0) advanceRound();
       }
     } else if (state.mode === 'matchEnd') {
       settle(dt);
     }
   }
+
+  /* ---------------- Simulation ---------------- */
 
   function physics(dt) {
     const scale = R0 / 300;
@@ -438,14 +583,14 @@
     const DASH_T = 0.16;
     const DASH_CD = 1.05;
 
-    for (const p of players) {
-      if (p.falling || !isMine(p.i)) continue;
+    for (const p of state.players) {
+      if (p.falling || p.eliminated || !p.local) continue;
       p.dashCd = Math.max(0, p.dashCd - dt);
 
       if (p.dashQueued) {
         p.dashQueued = false;
         if (p.dashCd <= 0 && p.dashT <= 0) {
-          const inp = inputOf(p.i);
+          const inp = inputOf(p);
           let dx = inp.x, dy = inp.y;
           if (!dx && !dy) {
             dx = Math.cos(p.aim);
@@ -484,7 +629,7 @@
           });
         }
       } else {
-        const inp = inputOf(p.i);
+        const inp = inputOf(p);
         const moving = inp.x !== 0 || inp.y !== 0;
         p.bracing = !moving;
         if (moving) p.aim = Math.atan2(inp.y, inp.x);
@@ -507,11 +652,17 @@
       }
     }
 
-    collide(players[0], players[1]);
+    for (let i = 0; i < state.players.length; i++) {
+      for (let j = i + 1; j < state.players.length; j++) {
+        collide(state.players[i], state.players[j]);
+      }
+    }
   }
 
   function collide(a, b) {
-    if (a.falling || b.falling) return;
+    if (a.falling || b.falling || a.eliminated || b.eliminated) return;
+    const localA = a.local, localB = b.local;
+    if (!localA && !localB) return;
     const dx = b.x - a.x;
     const dy = b.y - a.y;
     const dist = Math.hypot(dx, dy);
@@ -528,9 +679,8 @@
     const imA = 1 / mA;
     const imB = 1 / mB;
     const tot = imA + imB;
-    const localA = isMine(a.i), localB = isMine(b.i);
-    const wA = localA ? imA / tot : 0;
-    const wB = localB ? imB / tot : 0;
+    const wA = localA ? (localB ? imA / tot : 1) : 0;
+    const wB = localB ? (localA ? imB / tot : 1) : 0;
 
     a.x -= nx * overlap * wA;
     a.y -= ny * overlap * wA;
@@ -571,89 +721,208 @@
     });
   }
 
+  function eliminate(p) {
+    if (p.eliminated) return false;
+    p.eliminated = true;
+    p.falling = true;
+    p.fallT = 0;
+    state.fallenMask |= (1 << p.slot);
+    const dx = p.x - cx;
+    const dy = p.y - cy;
+    const d = Math.hypot(dx, dy) || 1;
+    p.vx += (dx / d) * 70;
+    p.vy += (dy / d) * 70;
+    spawnBurst(p.x, p.y, p.cfg.color, 24, 250, 3);
+    Sound.fall();
+    return true;
+  }
+
   function checkFalls() {
     if (state.mode !== 'playing') return;
     const fallen = [];
-    for (const p of players) {
-      if (p.falling) continue;
-      const dx = p.x - cx;
-      const dy = p.y - cy;
-      const d = Math.hypot(dx, dy);
+    for (const p of state.players) {
+      if (p.eliminated || p.falling) continue;
+      const d = Math.hypot(p.x - cx, p.y - cy);
       if (d > state.arena.r + p.r * 0.25) {
-        p.falling = true;
-        p.fallT = 0;
-        const nd = d || 1;
-        p.vx += (dx / nd) * 70;
-        p.vy += (dy / nd) * 70;
-        spawnBurst(p.x, p.y, p.cfg.color, 24, 250, 3);
-        Sound.fall();
-        fallen.push(p);
+        if (eliminate(p)) fallen.push(p);
       }
     }
     if (!fallen.length) return;
+    state.shake = Math.min(20, state.shake + 10);
+    evaluateRound(fallen);
+  }
+
+  function evaluateRound(fallen) {
+    if (state.mode !== 'playing') return;
+    const alive = state.players.filter((p) => !p.eliminated);
+    const last = fallen[fallen.length - 1];
+
+    if (state.gameMode === 'ffa') {
+      if (alive.length > 1) {
+        if (last) state.banner = {
+          text: last.name.toUpperCase() + ' OUT', sub: 'ROUND ' + state.round,
+          color: last.cfg.color, t: 0, dur: 1.05,
+        };
+        updateHUD();
+        return;
+      }
+      state.mode = 'roundEnd';
+      state.endT = 2.15;
+      if (alive.length === 1) {
+        const winner = alive[0];
+        state.scores[winner.uid] = scoreOf(winner.uid) + 1;
+        state.roundWinner = winner.uid;
+        state.doubleOut = false;
+        state.banner = {
+          text: winner.name.toUpperCase() + ' SCORES', sub: 'ROUND ' + state.round,
+          color: winner.cfg.color, t: 0, dur: 1.7,
+        };
+        spawnBurst(winner.x, winner.y, winner.cfg.color, 18, 180, 2.5);
+        Sound.score();
+      } else {
+        state.roundWinner = '';
+        state.doubleOut = true;
+        state.banner = {
+          text: 'DOUBLE OUT', sub: 'NO POINT — REPLAY',
+          color: '#ffd166', t: 0, dur: 1.7,
+        };
+      }
+      awardSurvivors();
+      updateHUD();
+      return;
+    }
+
+    const aliveA = alive.filter((p) => p.team === 'a');
+    const aliveB = alive.filter((p) => p.team === 'b');
+    if (aliveA.length > 0 && aliveB.length > 0) {
+      if (last) state.banner = {
+        text: last.name.toUpperCase() + ' OUT', sub: 'ROUND ' + state.round,
+        color: last.cfg.color, t: 0, dur: 1.05,
+      };
+      updateHUD();
+      return;
+    }
 
     state.mode = 'roundEnd';
     state.endT = 2.15;
-    state.shake = Math.min(20, state.shake + 10);
-
-    if (fallen.length === 2) {
-      state.fallen = -2;
+    if (aliveA.length === 0 && aliveB.length === 0) {
+      state.roundWinner = '';
       state.doubleOut = true;
-      state.winner = -1;
       state.banner = {
         text: 'DOUBLE OUT', sub: 'NO POINT — REPLAY',
         color: '#ffd166', t: 0, dur: 1.7,
       };
     } else {
-      const w = 1 - fallen[0].i;
-      state.fallen = fallen[0].i;
+      const team = aliveA.length > 0 ? 'a' : 'b';
+      state.teamScores[team] += 1;
+      state.roundWinner = team;
       state.doubleOut = false;
-      state.scores[w] += 1;
-      state.winner = w;
       state.banner = {
-        text: (state.names?.[w] || CFG[w].name) + ' SCORES', sub: 'ROUND ' + state.round,
-        color: CFG[w].color, t: 0, dur: 1.7,
+        text: TEAM_NAMES[team] + ' SCORES', sub: 'ROUND ' + state.round,
+        color: TEAM_COLORS[team], t: 0, dur: 1.7,
       };
-      spawnBurst(players[w].x, players[w].y, players[w].cfg.color, 18, 180, 2.5);
+      spawnBurst(cx, cy, TEAM_COLORS[team], 24, 220, 2.8);
       Sound.score();
-      updateHUD();
     }
+    awardSurvivors();
+    updateHUD();
   }
 
   function timeoutRound() {
-    const d0 = Math.hypot(players[0].x - cx, players[0].y - cy);
-    const d1 = Math.hypot(players[1].x - cx, players[1].y - cy);
-    const loser = d0 >= d1 ? 0 : 1;
-    const winner = 1 - loser;
-    state.fallen = loser;
-    const p = players[loser];
-    p.falling = true;
-    p.fallT = 0;
-    const dx = p.x - cx;
-    const dy = p.y - cy;
-    const d = Math.hypot(dx, dy) || 1;
-    p.vx += (dx / d) * 110;
-    p.vy += (dy / d) * 110;
-    spawnBurst(p.x, p.y, p.cfg.color, 22, 240, 3);
-    Sound.fall();
+    const alive = state.players.filter((p) => !p.eliminated);
+    if (!alive.length) return;
+    const dist = (p) => Math.hypot(p.x - cx, p.y - cy);
 
+    if (state.gameMode === 'ffa') {
+      let winner = alive[0];
+      for (const p of alive) if (dist(p) < dist(winner)) winner = p;
+      for (const p of alive) if (p !== winner) eliminate(p);
+      state.mode = 'roundEnd';
+      state.endT = 2.15;
+      state.scores[winner.uid] = scoreOf(winner.uid) + 1;
+      state.roundWinner = winner.uid;
+      state.doubleOut = false;
+      state.banner = {
+        text: 'TIME UP', sub: winner.name.toUpperCase() + ' TAKES THE ROUND',
+        color: winner.cfg.color, t: 0, dur: 1.7,
+      };
+      state.shake = Math.min(20, state.shake + 8);
+      Sound.score();
+      awardSurvivors();
+      updateHUD();
+      return;
+    }
+
+    const best = (team) => {
+      const list = alive.filter((p) => p.team === team);
+      return list.length ? Math.min(...list.map(dist)) : Infinity;
+    };
+    const team = best('a') <= best('b') ? 'a' : 'b';
+    for (const p of alive) if (p.team !== team) eliminate(p);
     state.mode = 'roundEnd';
     state.endT = 2.15;
-    state.scores[winner] += 1;
-    state.winner = winner;
+    state.teamScores[team] += 1;
+    state.roundWinner = team;
+    state.doubleOut = false;
     state.banner = {
-      text: 'TIME UP',
-      sub: (state.names?.[winner] || CFG[winner].name) + ' TAKES THE ROUND',
-      color: CFG[winner].color, t: 0, dur: 1.7,
+      text: 'TIME UP', sub: TEAM_NAMES[team] + ' TAKES THE ROUND',
+      color: TEAM_COLORS[team], t: 0, dur: 1.7,
     };
     state.shake = Math.min(20, state.shake + 8);
     Sound.score();
+    awardSurvivors();
+    updateHUD();
+  }
+
+  function isTie() {
+    if (state.gameMode === 'team') return state.teamScores.a === state.teamScores.b;
+    const top = Math.max(...state.players.map((p) => scoreOf(p.uid)), 0);
+    return state.players.filter((p) => scoreOf(p.uid) === top).length > 1;
+  }
+
+  function advanceRound() {
+    if (state.doubleOut) {
+      state.doubleOut = false;
+      if (state.suddenDeath) finishMatch();
+      else beginRound();
+      return;
+    }
+    if (state.suddenDeath) { finishMatch(); return; }
+    if (state.round >= state.totalRounds) {
+      if (isTie()) {
+        state.suddenDeath = true;
+        state.round += 1;
+        beginRound();
+      } else finishMatch();
+    } else {
+      state.round += 1;
+      beginRound();
+    }
+  }
+
+  function finishMatch(forcedWinner = null) {
+    if (state.matchOver) return;
+    state.matchOver = true;
+    state.mode = 'matchEnd';
+    state.banner = null;
+    state.winner = '';
+    if (forcedWinner) {
+      state.winner = forcedWinner;
+    } else if (state.gameMode === 'team') {
+      if (state.teamScores.a > state.teamScores.b) state.winner = 'a';
+      else if (state.teamScores.b > state.teamScores.a) state.winner = 'b';
+    } else {
+      const top = Math.max(...state.players.map((p) => scoreOf(p.uid)), 0);
+      const leaders = state.players.filter((p) => scoreOf(p.uid) === top);
+      if (leaders.length === 1) state.winner = leaders[0].uid;
+    }
+    showEnd();
     updateHUD();
   }
 
   function settle(dt) {
-    for (const p of players) {
-      if (!isMine(p.i)) continue;
+    for (const p of state.players) {
+      if (!p.local) continue;
       if (p.falling) {
         p.fallT += dt;
         p.x += p.vx * dt;
@@ -661,7 +930,7 @@
         const f = Math.exp(-1.4 * dt);
         p.vx *= f;
         p.vy *= f;
-      } else {
+      } else if (!p.eliminated) {
         p.x += p.vx * dt;
         p.y += p.vy * dt;
         const f = Math.exp(-9 * dt);
@@ -735,7 +1004,6 @@
     const rim = mix('#3ee6ff', '#ff9f43', sh);
     const pulse = Math.min(20, state.shake);
 
-    // outer glow
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, TAU);
@@ -746,7 +1014,6 @@
     ctx.stroke();
     ctx.restore();
 
-    // floor
     const fg = ctx.createRadialGradient(cx - r * 0.25, cy - r * 0.3, r * 0.08, cx, cy, r);
     fg.addColorStop(0, '#14283d');
     fg.addColorStop(0.55, '#0c1a2b');
@@ -756,7 +1023,6 @@
     ctx.fillStyle = fg;
     ctx.fill();
 
-    // floor detail, clipped to the ring
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, r * 0.985, 0, TAU);
@@ -803,7 +1069,6 @@
     ctx.globalAlpha = 1;
     ctx.restore();
 
-    // rim
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, TAU);
@@ -818,7 +1083,6 @@
     ctx.stroke();
     ctx.restore();
 
-    // tick marks outside the rim
     ctx.save();
     ctx.translate(cx, cy);
     for (let i = 0; i < 60; i++) {
@@ -875,7 +1139,7 @@
   }
 
   function drawPlayers(t) {
-    const list = players.slice().sort((a, b) => (a.falling ? 1 : 0) - (b.falling ? 1 : 0));
+    const list = state.players.slice().sort((a, b) => (a.falling ? 1 : 0) - (b.falling ? 1 : 0));
     for (const p of list) drawPlayer(p, t);
   }
 
@@ -910,7 +1174,7 @@
 
     if (p.bracing && !p.falling && state.mode === 'playing') {
       ctx.save();
-      ctx.rotate(t * 0.8 + p.i);
+      ctx.rotate(t * 0.8 + p.slot);
       ctx.strokeStyle = rgba(p.cfg.light, 0.45);
       ctx.lineWidth = 2;
       ctx.setLineDash([4, 7]);
@@ -937,7 +1201,6 @@
     ctx.lineWidth = r * 0.12;
     ctx.stroke();
 
-    // belt
     ctx.save();
     ctx.beginPath();
     ctx.arc(0, 0, r, 0, TAU);
@@ -953,11 +1216,9 @@
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    // eyes
-    const blink = Math.sin(t * 1.6 + p.i * 4.2) > 0.965;
+    const blink = Math.sin(t * 1.6 + p.slot * 4.2) > 0.965;
     const ex = Math.cos(p.aim) * r * 0.07;
     const ey = Math.sin(p.aim) * r * 0.05;
-    // High-contrast eyes keep both fighters readable even during effects.
     const eyeR = r * 0.22;
     for (const sx of [-1, 1]) {
       const x = sx * r * 0.33;
@@ -1019,7 +1280,7 @@
     ctx.font = `800 ${Math.max(9, Math.round(p.r * 0.46))}px "Segoe UI", system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(p.i === 0 ? 'P1' : 'P2', p.x, p.y - p.r * 1.7);
+    ctx.fillText('P' + (p.slot + 1), p.x, p.y - p.r * 1.7);
     ctx.restore();
   }
 
@@ -1047,7 +1308,7 @@
     ctx.globalAlpha = alpha * 0.75;
     ctx.fillStyle = '#9fd8ff';
     ctx.font = `800 ${Math.round(R0 * 0.095)}px "Segoe UI", system-ui, sans-serif`;
-    ctx.fillText('ROUND ' + state.round, 0, -size * 0.72);
+    ctx.fillText(state.suddenDeath ? 'SUDDEN DEATH' : 'ROUND ' + state.round, 0, -size * 0.72);
     ctx.restore();
   }
 
@@ -1080,9 +1341,10 @@
     ctx.restore();
   }
 
-  /* ---------------- Overlays, input, loop ---------------- */
+  /* ---------------- Results, overlays ---------------- */
 
   function confetti() {
+    const colors = state.players.length ? state.players.map((p) => p.cfg.color) : [FFA_COLORS[0], FFA_COLORS[1]];
     for (let i = 0; i < 140; i++) {
       const life = 4 + Math.random() * 2.5;
       particles.push({
@@ -1093,7 +1355,7 @@
         vy: 50 + Math.random() * 170,
         life, max: life,
         size: 4 + Math.random() * 6,
-        color: Math.random() < 0.5 ? CFG[0].color : CFG[1].color,
+        color: colors[Math.floor(Math.random() * colors.length)],
         drag: 0.4, g: 100,
         rot: Math.random() * TAU,
         spin: (Math.random() - 0.5) * 10,
@@ -1102,24 +1364,207 @@
     if (particles.length > 1000) particles.splice(0, particles.length - 1000);
   }
 
-  function showEnd(w) {
-    const cfg = CFG[w];
-    el.endTitle.textContent = (state.names?.[w] || cfg.label) + ' WINS';
-    el.endTitle.style.color = cfg.color;
-    el.endTitle.style.textShadow = `0 0 50px ${rgba(cfg.color, 0.55)}`;
-    el.endScores[0].textContent = state.scores[0];
-    el.endScores[1].textContent = state.scores[1];
+  function showEnd() {
+    const teamWin = state.winner === 'a' || state.winner === 'b';
+    const winner = !teamWin && state.winner
+      ? state.players.find((p) => p.uid === state.winner)
+      : null;
+    if (el.endTitle) {
+      el.endTitle.textContent = teamWin
+        ? TEAM_NAMES[state.winner] + ' WINS'
+        : winner ? winner.name.toUpperCase() + ' WINS' : 'DRAW';
+      const color = teamWin ? TEAM_COLORS[state.winner] : winner ? winner.cfg.color : '#ffd166';
+      el.endTitle.style.color = color;
+      el.endTitle.style.textShadow = `0 0 50px ${rgba(color, 0.55)}`;
+    }
+    if (el.resultsBody) el.resultsBody.innerHTML = resultsHTML();
+    if (el.againBtn) el.againBtn.textContent = state.online ? 'LEAVE ROOM' : 'PLAY AGAIN';
     show(el.end);
+    hide(el.pause);
     Sound.win();
     confetti();
     state.shake = 8;
-    if (state.online) {
-      el.againBtn.textContent = "BACK TO LOBBY";
-      window.dispatchEvent(new CustomEvent("sumo:finished"));
+    if (state.online) window.dispatchEvent(new CustomEvent('sumo:finished'));
+  }
+
+  function resultsHTML() {
+    if (state.gameMode === 'team') {
+      return ['a', 'b'].map((team) => {
+        const list = state.players.filter((p) => p.team === team)
+          .sort((a, b) => b.survived - a.survived || a.name.localeCompare(b.name));
+        const rows = list.map((p) => `<div class="result-team-player${state.online && p.local ? ' is-local' : ''}">
+          <span>${esc(p.name)}${state.online && p.local ? ' (YOU)' : ''}</span>
+          <span>${p.survived} round${p.survived === 1 ? '' : 's'} survived</span>
+        </div>`).join('');
+        return `<div class="result-team" style="--team:${TEAM_COLORS[team]}">
+          ${TEAM_NAMES[team]}<span class="result-team-score">${state.teamScores[team]}</span>
+        </div>${rows}`;
+      }).join('');
+    }
+    const rows = state.players.slice().sort((a, b) =>
+      scoreOf(b.uid) - scoreOf(a.uid) || b.survived - a.survived || a.name.localeCompare(b.name));
+    return rows.map((p, i) => `<div class="result-row${state.online && p.local ? ' is-local' : ''}${state.winner === p.uid ? ' is-win' : ''}">
+      <span class="result-rank">${i + 1}</span>
+      <span class="lb-dot" style="color:${p.cfg.color};background:${p.cfg.color}"></span>
+      <span class="result-name">${esc(p.name)}${state.online && p.local ? ' (YOU)' : ''}</span>
+      <span class="result-score">${scoreOf(p.uid)}</span>
+    </div>`).join('');
+  }
+
+  /* ---------------- Remote snapshots ---------------- */
+
+  function showRemoteDashEffect(p, s) {
+    const x = fromNetPos(s.x, cx), y = fromNetPos(s.y, cy);
+    const aim = Number.isFinite(s.a) ? s.a : p.aim;
+    spawnBurst(x - Math.cos(aim) * p.r * 0.8, y - Math.sin(aim) * p.r * 0.8,
+      p.cfg.light, 10, 140 * (R0 / 300), 2.5);
+    state.shake = Math.min(12, state.shake + 2.5);
+    Sound.dash();
+  }
+
+  function applyState(all) {
+    if (!state.online || !all) return;
+    for (const p of state.players) {
+      if (p.local) continue;
+      const v = all[p.uid];
+      if (!v) continue;
+      const snap = {
+        x: Number(v.x), y: Number(v.y), vx: Number(v.vx), vy: Number(v.vy),
+        a: Number(v.a), d: !!v.d, b: !!v.b, e: Number(v.e) || 0, t: performance.now(),
+      };
+      p.snap.prev = p.snap.next || snap;
+      p.snap.next = snap;
+      if (Number.isInteger(snap.e) && snap.e > 0 && snap.e !== p.lastDashEffect) {
+        p.lastDashEffect = snap.e;
+        showRemoteDashEffect(p, snap);
+      }
     }
   }
 
-  // 3-2-1 before play continues, so neither player is caught mid-motion
+  function interpRemotes() {
+    if (!state.online) return;
+    const t = performance.now() - 60;
+    for (const p of state.players) {
+      if (p.local || p.falling || p.eliminated) continue;
+      const s = p.snap.next;
+      if (!s) continue;
+      const prev = p.snap.prev || s;
+      const a = s.t > prev.t ? clamp((t - prev.t) / (s.t - prev.t), 0, 1) : 1;
+      const lerp = (lo, hi) => lo + (hi - lo) * a;
+      p.x = fromNetPos(lerp(prev.x, s.x), cx);
+      p.y = fromNetPos(lerp(prev.y, s.y), cy);
+      p.vx = fromNet(s.vx);
+      p.vy = fromNet(s.vy);
+      p.aim = lerp(prev.a, s.a);
+      p.dashT = s.d ? 0.12 : 0;
+      p.bracing = s.b;
+
+      const now = performance.now();
+      if (s.d && now - p.lastTrailAt >= 18) {
+        p.lastTrailAt = now;
+        particles.push({
+          kind: 'trail', x: p.x - p.vx * 0.004, y: p.y - p.vy * 0.004,
+          vx: -p.vx * 0.1 + (Math.random() - 0.5) * 40,
+          vy: -p.vy * 0.1 + (Math.random() - 0.5) * 40,
+          life: 0.3, max: 0.3, size: p.r * 0.55,
+          color: p.cfg.light, drag: 2,
+        });
+      }
+    }
+  }
+
+  function applyRoster(list) {
+    if (!state.online || !Array.isArray(list)) return;
+    const nextUids = new Set(list.map((p) => p.uid));
+    const removed = state.players.filter((p) => !nextUids.has(p.uid));
+    for (const p of removed) {
+      state.fallenMask |= (1 << p.slot);
+      delete state.scores[p.uid];
+      p.eliminated = true;
+      p.falling = true;
+      p.fallT = 0;
+    }
+    setRoster(list, state.online.me?.uid, true);
+    if (authority() && !state.matchOver && ['countdown', 'playing', 'roundEnd'].includes(state.mode)) {
+      if (state.gameMode === 'team') {
+        const hasA = state.players.some((p) => p.team === 'a');
+        const hasB = state.players.some((p) => p.team === 'b');
+        if (!hasA && !hasB) finishMatch();
+        else if (!hasA) finishMatch('b');
+        else if (!hasB) finishMatch('a');
+      } else if (state.players.length <= 1) {
+        finishMatch(state.players[0]?.uid || null);
+      }
+    }
+    updateHUD();
+  }
+
+  function applyMatch(m) {
+    if (!state.online || state.online.isHost || !m || state.mode === 'paused') return;
+    const prev = state.mode;
+    const incomingRound = Number(m.r) || state.round;
+    const enteringCountdown = m.m === 'countdown' && (prev !== 'countdown' || incomingRound !== state.round);
+
+    state.scores = {};
+    for (const [uid, value] of Object.entries(m.scores || {})) state.scores[uid] = Number(value) || 0;
+    state.teamScores = { a: Number(m.teamScores?.a) || 0, b: Number(m.teamScores?.b) || 0 };
+    state.arena.shrink = clamp(Number(m.k) || 0, 0, 1);
+    state.arena.r0 = R0;
+    state.arena.r = R0 * (1 - 0.58 * state.arena.shrink);
+    state.winner = typeof m.w === 'string' ? m.w : '';
+
+    if (enteringCountdown) {
+      state.round = incomingRound;
+      beginRound();
+    } else {
+      state.round = incomingRound;
+      state.mode = m.m;
+      const mask = Number(m.f) || 0;
+      state.fallenMask = mask;
+      for (const p of state.players) {
+        if ((mask & (1 << p.slot)) && !p.eliminated) {
+          p.eliminated = true;
+          p.falling = true;
+          p.fallT = 0;
+          const dx = p.x - cx, dy = p.y - cy, d = Math.hypot(dx, dy) || 1;
+          p.vx += (dx / d) * 70;
+          p.vy += (dy / d) * 70;
+          spawnBurst(p.x, p.y, p.cfg.color, 24, 250 * (R0 / 300), 3);
+          Sound.fall();
+          state.shake = Math.min(20, state.shake + 10);
+        }
+      }
+
+      if (m.m === 'roundEnd' && prev !== 'roundEnd') {
+        awardSurvivors();
+        const w = state.winner;
+        const teamWin = w === 'a' || w === 'b';
+        const winner = !teamWin ? state.players.find((p) => p.uid === w) : null;
+        const color = teamWin ? TEAM_COLORS[w] : winner?.cfg.color || '#ffd166';
+        const label = teamWin ? TEAM_NAMES[w] : winner?.name || 'PLAYER';
+        if (m.n === 'D') {
+          state.banner = { text: 'DOUBLE OUT', sub: 'NO POINT — REPLAY', color: '#ffd166', t: 0, dur: 1.7 };
+          state.shake = Math.min(20, state.shake + 8);
+        } else if (m.n === 'T') {
+          state.banner = { text: 'TIME UP', sub: label.toUpperCase() + ' TAKES THE ROUND', color, t: 0, dur: 1.7 };
+          Sound.score();
+        } else {
+          state.banner = { text: label.toUpperCase() + ' SCORES', sub: 'ROUND ' + m.r, color, t: 0, dur: 1.7 };
+          if (winner) spawnBurst(winner.x, winner.y, winner.cfg.color, 18, 180 * (R0 / 300), 2.5);
+          Sound.score();
+        }
+      }
+      if (m.m === 'matchEnd' && !state.matchOver) {
+        awardSurvivors();
+        state.matchOver = true;
+        showEnd();
+      }
+    }
+    updateHUD();
+  }
+
+  /* ---------------- Overlays, input, loop ---------------- */
+
   function resumeCountdown() {
     state.resumeCount = true;
     state.mode = 'countdown';
@@ -1130,7 +1575,6 @@
 
   function togglePause() {
     if (state.online) {
-      // pause lives in the shared room, so either player pauses both
       if (state.mode === 'playing' || state.mode === 'countdown') window.sumoNet?.setPause?.(true);
       else if (state.mode === 'paused') window.sumoNet?.setPause?.(false);
       return;
@@ -1147,7 +1591,7 @@
   function toggleMute() {
     Sound.init();
     const m = Sound.toggle();
-    el.mute.textContent = m ? 'SOUND OFF' : 'SOUND ON';
+    if (el.mute) el.mute.textContent = m ? 'SOUND OFF' : 'SOUND ON';
     if (mobileSoundButton) mobileSoundButton.textContent = m ? 'SOUND OFF' : 'SOUND ON';
   }
 
@@ -1165,15 +1609,14 @@
       if (!screen.orientation?.lock) throw new Error('Orientation lock is unavailable');
       await screen.orientation.lock(target);
     } catch {
-      // iOS and several embedded browsers do not permit programmatic locking.
       alert(`Please rotate your device to ${target.startsWith('landscape') ? 'landscape' : 'portrait'} mode.`);
     }
     updateOrientationControl();
   }
 
+  let orientationButton = null, mobileSoundButton = null;
+
   function setupTouchControls() {
-    // Some mobile browsers report a "fine" primary pointer (for example when
-    // a phone has a stylus or Bluetooth mouse), so screen width is a fallback.
     const touchFirst = window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth <= 900;
     if (!touchFirst) return;
     const controls = document.createElement('div');
@@ -1181,9 +1624,7 @@
     controls.setAttribute('aria-label', 'Mobile game controls');
     controls.innerHTML = `
       <div class="touch-joystick" aria-label="Move joystick">
-        <div class="joystick-base">
-          <div class="joystick-knob"></div>
-        </div>
+        <div class="joystick-base"><div class="joystick-knob"></div></div>
       </div>
       <div class="touch-actions">
         <button class="settings" data-action="settings" aria-label="Open game settings">SETTINGS</button>
@@ -1226,10 +1667,10 @@
     };
     const updateJoystick = (event) => {
       const rect = joystick.getBoundingClientRect();
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
-      let dx = event.clientX - cx;
-      let dy = event.clientY - cy;
+      const jx = rect.left + rect.width / 2;
+      const jy = rect.top + rect.height / 2;
+      let dx = event.clientX - jx;
+      let dy = event.clientY - jy;
       const radius = rect.width * 0.34;
       const dist = Math.hypot(dx, dy) || 1;
       if (dist > radius) { dx = dx / dist * radius; dy = dy / dist * radius; }
@@ -1266,11 +1707,20 @@
     }
   }
 
+  function queueDashForLocal(second) {
+    if (state.online) {
+      const me = state.players.find((p) => p.local);
+      if (me) me.dashQueued = true;
+      return;
+    }
+    const list = state.players.filter((p) => p.local).sort((a, b) => a.slot - b.slot);
+    const p = list[second ? 1 : 0];
+    if (p) p.dashQueued = true;
+  }
+
   window.addEventListener('keydown', (e) => {
     const tag = e.target?.tagName;
-    // The lobby sits on top of the canvas. Never let arena shortcuts consume
-    // text entry (notably Space/Enter) while a player is filling in a form.
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
     const c = e.code;
     if (BLOCK.has(c)) e.preventDefault();
     Sound.init();
@@ -1278,40 +1728,35 @@
     keys.add(c);
 
     if (c === 'KeyM') { toggleMute(); return; }
-
     if (c === 'KeyP' || c === 'Escape') {
       if (state.mode === 'playing' || state.mode === 'countdown' || state.mode === 'paused') togglePause();
       return;
     }
 
     if (state.mode === 'menu') {
-      if (c === 'Space' || c === 'Enter') startMatch();
+      if (c === 'Space' || c === 'Enter') startLocal();
       return;
     }
     if (state.mode === 'matchEnd') {
-      if (state.online) { if (c === 'Space' || c === 'Enter') window.sumoLeave?.("Match over."); }
-      else if (c === 'Space' || c === 'Enter' || c === 'KeyR') startMatch();
+      if (state.online) { if (c === 'Space' || c === 'Enter') window.sumoLeave?.('Match over.'); }
+      else if (c === 'Space' || c === 'Enter' || c === 'KeyR') startLocal();
       return;
     }
     if (state.mode === 'paused') {
       if (c === 'Space' || c === 'Enter') togglePause();
       return;
     }
-    if (c === 'KeyR') { if (!state.online) startMatch(); return; }
+    if (c === 'KeyR') { if (!state.online) startLocal(); return; }
 
     if (state.mode === 'playing') {
-      if (state.online) {
-        if (c === 'Space') players[state.online.myIndex].dashQueued = true;
-      } else {
-        if (c === 'Space') players[0].dashQueued = true;
-        if (c === 'Enter' || c === 'ShiftRight') players[1].dashQueued = true;
-      }
+      if (c === 'Space') queueDashForLocal(false);
+      if (!state.online && (c === 'Enter' || c === 'ShiftRight')) queueDashForLocal(true);
     }
   });
 
   window.addEventListener('keyup', (e) => {
     const tag = e.target?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
     keys.delete(e.code);
   });
 
@@ -1332,124 +1777,31 @@
     if (document.hidden && (state.mode === 'playing' || state.mode === 'countdown')) togglePause();
   });
 
-  el.startBtn.addEventListener('click', (e) => { e.currentTarget.blur(); startMatch(); });
-  el.againBtn.addEventListener('click', (e) => { e.currentTarget.blur(); state.online ? window.sumoLeave?.("Match over.") : startMatch(); });
-  el.resumeBtn.addEventListener('click', (e) => { e.currentTarget.blur(); togglePause(); });
-  el.restartBtn.addEventListener('click', (e) => { e.currentTarget.blur(); state.online ? window.sumoLeave?.("You left the match.") : startMatch(); });
-  el.mute.addEventListener('click', (e) => { e.currentTarget.blur(); toggleMute(); });
+  el.startBtn?.addEventListener('click', (e) => { e.currentTarget.blur(); if (!state.online) startLocal(); });
+  el.againBtn?.addEventListener('click', (e) => {
+    e.currentTarget.blur();
+    state.online ? window.sumoLeave?.('Match over.') : startLocal();
+  });
+  el.resumeBtn?.addEventListener('click', (e) => { e.currentTarget.blur(); togglePause(); });
+  el.restartBtn?.addEventListener('click', (e) => {
+    e.currentTarget.blur();
+    state.online ? window.sumoLeave?.('You left the match.') : startLocal();
+  });
+  el.mute?.addEventListener('click', (e) => { e.currentTarget.blur(); toggleMute(); });
   window.addEventListener('resize', () => { resize(); updateOrientationControl(); });
   setupTouchControls();
 
   function bannerCode() {
-    if (!state.banner) return "";
+    if (!state.banner) return '';
     if (state.banner.text === 'DOUBLE OUT') return 'D';
     if (state.banner.text === 'TIME UP') return 'T';
     return 'S';
   }
 
-  function applyMatch(m) {
-    if (!state.online || state.online.role !== 'guest' || state.mode === 'paused') return;
-    if (m.m !== state.mode) {
-      if (m.m === 'countdown') beginRound();
-      state.mode = m.m;
-      if (m.m === 'roundEnd') {
-        if (m.f >= 0) {
-          const p = players[m.f];
-          p.falling = true;
-          p.fallT = 0;
-          const dx = p.x - cx, dy = p.y - cy, d = Math.hypot(dx, dy) || 1;
-          p.vx += (dx / d) * 70;
-          p.vy += (dy / d) * 70;
-          spawnBurst(p.x, p.y, p.cfg.color, 24, 250 * (R0 / 300), 3);
-          Sound.fall();
-          state.shake = Math.min(20, state.shake + 10);
-        }
-        const w = CFG[m.w] || CFG[0];
-        state.banner = m.n === 'D'
-          ? { text: 'DOUBLE OUT', sub: 'NO POINT — REPLAY', color: '#ffd166', t: 0, dur: 1.7 }
-          : m.n === 'T'
-            ? { text: 'TIME UP', sub: (state.names?.[m.w] || w.name) + ' TAKES THE ROUND', color: w.color, t: 0, dur: 1.7 }
-            : { text: (state.names?.[m.w] || w.name) + ' SCORES', sub: 'ROUND ' + m.r, color: w.color, t: 0, dur: 1.7 };
-        if (m.w >= 0 && m.n !== 'D') {
-          const winner = players[m.w];
-          spawnBurst(winner.x, winner.y, winner.cfg.color, 18, 180 * (R0 / 300), 2.5);
-          Sound.score();
-        }
-        if (m.n === 'D') {
-          spawnBurst(cx, cy, '#ffd166', 20, 180 * (R0 / 300), 2.5);
-          state.shake = Math.min(20, state.shake + 8);
-        }
-      }
-      if (m.m === 'matchEnd') { state.winner = m.w; showEnd(m.w); }
-    }
-    state.round = m.r;
-    state.scores = [m.a, m.b];
-    state.fallen = m.f;
-    state.winner = m.w;
-    state.arena.shrink = clamp(m.k, 0, 1);
-    state.arena.r0 = R0;
-    state.arena.r = R0 * (1 - 0.58 * state.arena.shrink);
-    updateHUD();
-  }
-
-  function interpOpponent() {
-    if (!remoteSnap.next) return;
-    const opp = players[1 - state.online.myIndex];
-    const s = remoteSnap.next, p = remoteSnap.prev || s;
-    const t = performance.now() - 60;
-    const a = s.t > p.t ? clamp((t - p.t) / (s.t - p.t), 0, 1) : 1;
-    const lerp = (lo, hi) => lo + (hi - lo) * a;
-    opp.x = fromNetPos(lerp(p.x, s.x), cx);
-    opp.y = fromNetPos(lerp(p.y, s.y), cy);
-    opp.vx = fromNet(s.vx);
-    opp.vy = fromNet(s.vy);
-    opp.aim = lerp(p.aim, s.aim);
-    opp.dashT = s.d ? 0.12 : 0;
-    opp.bracing = s.b;
-    // The local simulation only creates trails for its own fighter. Rebuild a
-    // lightweight matching trail here for the remote fighter.
-    const now = performance.now();
-    if (s.d && now - lastRemoteTrailAt >= 18) {
-      lastRemoteTrailAt = now;
-      particles.push({
-        kind: 'trail', x: opp.x - opp.vx * 0.004, y: opp.y - opp.vy * 0.004,
-        vx: -opp.vx * 0.1 + (Math.random() - 0.5) * 40,
-        vy: -opp.vy * 0.1 + (Math.random() - 0.5) * 40,
-        life: 0.3, max: 0.3, size: opp.r * 0.55,
-        color: opp.cfg.light, drag: 2,
-      });
-    }
-  }
-
-  function showRemoteDashEffect(v) {
-    const opponent = players[1 - state.online.myIndex];
-    const x = fromNetPos(v.x, cx), y = fromNetPos(v.y, cy);
-    const aim = Number.isFinite(v.a) ? v.a : opponent.aim;
-    spawnBurst(
-      x - Math.cos(aim) * opponent.r * 0.8,
-      y - Math.sin(aim) * opponent.r * 0.8,
-      opponent.cfg.light, 10, 140 * (R0 / 300), 2.5,
-    );
-    state.shake = Math.min(12, state.shake + 2.5);
-    Sound.dash();
-  }
-
-  window.addEventListener('sumo:start', (e) => {
-    const d = e.detail;
-    state.online = { ...d, myIndex: d.role === 'host' ? 0 : 1 };
-    const names = d.role === 'host' ? [d.me?.name, d.opponent?.name] : [d.opponent?.name, d.me?.name];
-    state.names = names;
-    el.pcNames[0].textContent = names[0] || 'PLAYER 1';
-    el.pcNames[1].textContent = names[1] || 'PLAYER 2';
-    remoteSnap.prev = remoteSnap.next = null;
-    lastRemoteDashEffect = 0;
-    lastRemoteTrailAt = 0;
-    lastStateWrite = lastMatchWrite = 0;
-    hide(el.start); hide(el.end); hide(el.pause);
-    startMatch();
-  });
-
+  window.addEventListener('sumo:start', (e) => startConfigured(e.detail));
   window.addEventListener('sumo:match', (e) => applyMatch(e.detail));
+  window.addEventListener('sumo:state', (e) => applyState(e.detail));
+  window.addEventListener('sumo:roster', (e) => applyRoster(e.detail?.players));
 
   window.addEventListener('sumo:pause', (e) => {
     if (!state.online) return;
@@ -1459,8 +1811,8 @@
       state.mode = 'paused';
       const pausedByMe = pause.by === state.online.role;
       if (el.pauseNote) el.pauseNote.textContent = pausedByMe
-        ? 'You paused the match. Press P to resume for both players.'
-        : `Player ${pause.by === 'host' ? '1' : '2'} paused the match. Press P to resume for both players.`;
+        ? 'You paused the match. Press P to resume for everyone.'
+        : `${pause.by === 'host' ? 'The host' : 'A player'} paused the match. Press P to resume for everyone.`;
       show(el.pause);
     } else if (!pause && state.mode === 'paused') {
       resumeCountdown();
@@ -1468,56 +1820,64 @@
     }
   });
 
-  window.addEventListener('sumo:opponent', (e) => {
-    const v = e.detail;
-    if (!v || !state.online) return;
-    const snap = { x: v.x, y: v.y, vx: v.vx, vy: v.vy, a: v.a, d: !!v.d, b: !!v.b, t: performance.now() };
-    remoteSnap.prev = remoteSnap.next || snap;
-    remoteSnap.next = snap;
-    if (Number.isInteger(v.e) && v.e > 0 && v.e !== lastRemoteDashEffect) {
-      lastRemoteDashEffect = v.e;
-      showRemoteDashEffect(v);
-    }
+  window.addEventListener('sumo:stop', () => {
+    state.online = null;
+    state.local = false;
+    state.mode = 'lobby';
+    state.matchOver = false;
+    state.players = [];
+    state.scores = {};
+    state.teamScores = { a: 0, b: 0 };
+    state.banner = null;
+    hide(el.start);
+    hide(el.end);
+    hide(el.pause);
+    el.game.classList.add('menu-open');
+    particles.length = 0;
+    updateHUD();
   });
 
   window.addEventListener('sumo:opponent-left', () => {
     if (!state.online) return;
-    hide(el.end); hide(el.pause);
     state.mode = 'lobby';
-  });
-
-  window.addEventListener('sumo:stop', () => {
-    state.online = null;
-    state.mode = 'lobby';
-    hide(el.start); hide(el.end); hide(el.pause);
-    el.game.classList.add('menu-open');
-    particles.length = 0;
   });
 
   let lastTime = performance.now();
+  let lastStateWrite = 0, lastMatchWrite = 0;
+
   function frame(now) {
     const dt = Math.min(0.05, (now - lastTime) / 1000);
     lastTime = now;
     if (state.mode !== 'paused') {
       state.time += dt;
+      for (const p of state.players) if (p.falling && !p.local) p.fallT += dt;
+      if (state.online) interpRemotes();
       update(dt);
     }
+
     if (state.online && state.mode !== 'paused' && window.sumoNet) {
-      interpOpponent();
-      if (now - lastStateWrite >= 50 && (state.mode === 'countdown' || state.mode === 'playing' || state.mode === 'roundEnd')) {
+      const count = Math.max(1, state.players.length);
+      const stateEvery = count <= 4 ? 50 : count <= 7 ? 66 : 100;
+      const matchEvery = count <= 7 ? 100 : 150;
+      const live = state.mode === 'countdown' || state.mode === 'playing' || state.mode === 'roundEnd' || state.mode === 'matchEnd';
+      const me = state.players.find((p) => p.local);
+      if (me && now - lastStateWrite >= stateEvery) {
         lastStateWrite = now;
-        const p = players[state.online.myIndex];
         window.sumoNet.writeOwn({
-          x: toNetPos(p.x, cx), y: toNetPos(p.y, cy), vx: toNet(p.vx), vy: toNet(p.vy),
-          a: +p.aim.toFixed(2), d: p.dashT > 0, b: p.bracing, e: p.effectId,
+          x: toNetPos(me.x, cx), y: toNetPos(me.y, cy),
+          vx: toNet(me.vx), vy: toNet(me.vy),
+          a: +me.aim.toFixed(2), d: me.dashT > 0, b: me.bracing, e: me.effectId,
         });
       }
-      const live = state.mode === 'countdown' || state.mode === 'playing' || state.mode === 'roundEnd' || state.mode === 'matchEnd';
-      if (state.online.role === 'host' && live && now - lastMatchWrite >= 100) {
+      if (state.online.isHost && live && now - lastMatchWrite >= matchEvery) {
         lastMatchWrite = now;
+        const scores = {};
+        for (const p of state.players) scores[p.uid] = scoreOf(p.uid);
         window.sumoNet.writeMatch({
-          m: state.mode, r: state.round, a: state.scores[0], b: state.scores[1],
-          k: +state.arena.shrink.toFixed(3), f: state.fallen, w: state.winner, n: bannerCode(),
+          m: state.mode, r: state.round, scores,
+          teamScores: { a: Math.round(state.teamScores.a), b: Math.round(state.teamScores.b) },
+          k: +state.arena.shrink.toFixed(3), f: state.fallenMask,
+          w: (state.mode === 'matchEnd' ? state.winner : state.roundWinner) || '', n: bannerCode(),
         });
       }
     }
@@ -1525,12 +1885,14 @@
     requestAnimationFrame(frame);
   }
 
-  if (document.getElementById('lobbyUi')) { state.mode = 'lobby'; hide(el.start); }
-  buildPips();
+  if (document.getElementById('lobbyUi')) {
+    state.mode = 'lobby';
+    hide(el.start);
+    el.game.classList.add('menu-open');
+  } else {
+    el.game.classList.add('menu-open');
+  }
   resize();
-  players.forEach(resetPlayer);
-  state.arena.r0 = R0;
-  state.arena.r = R0;
   updateHUD();
   requestAnimationFrame(frame);
 })();

@@ -7,36 +7,57 @@
   <link rel="stylesheet" href="style.css">
   <style>
     .lobby { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; padding: 16px; overflow-y: auto; background: rgba(3, 7, 14, .82); }
-    .lobby .panel { width: min(420px, 100%); padding: 26px; border-radius: 18px; background: linear-gradient(180deg, #0d1728, #08101c); border: 1px solid rgba(120, 200, 255, .18); box-shadow: 0 24px 70px rgba(0, 0, 0, .6); }
+    .lobby .panel { width: min(560px, 100%); padding: 26px; border-radius: 18px; background: linear-gradient(180deg, #0d1728, #08101c); border: 1px solid rgba(120, 200, 255, .18); box-shadow: 0 24px 70px rgba(0, 0, 0, .6); }
     .lobby h1 { margin: 6px 0 4px; font-size: 34px; letter-spacing: .06em; }
     .lobby h1 span { color: var(--p1); }
     .lobby h2 { margin: 0 0 12px; font-size: 22px; letter-spacing: .08em; }
     .lobby p { margin: 0 0 18px; color: var(--muted); font-size: 13px; line-height: 1.5; }
     .lobby label { display: block; margin: 14px 0 6px; font-size: 11px; font-weight: 800; letter-spacing: .16em; color: var(--muted); }
-    .lobby input { width: 100%; padding: 12px 14px; border-radius: 10px; border: 1px solid rgba(140, 200, 255, .22); background: #060c16; color: var(--ink); font: inherit; font-size: 16px; user-select: text; -webkit-user-select: text; }
-    .lobby input:focus-visible, .lobby button:focus-visible { outline: 2px solid var(--p1); outline-offset: 2px; }
-    .invite-code { font-size: 32px; font-weight: 900; letter-spacing: .3em; text-align: center; padding: 10px; margin: 4px 0 14px; border-radius: 12px; background: #0a1423; border: 1px solid rgba(94,219,255,.35); color: var(--p1); text-shadow: 0 0 24px rgba(94,219,255,.45); user-select: all; }
-    .lobby .btn-row { display: flex; gap: 10px; margin-top: 18px; }
-    .lobby button { flex: 1; min-height: 44px; border: 0; border-radius: 10px; padding: 10px 14px; font: inherit; font-weight: 800; letter-spacing: .06em; cursor: pointer; color: #04121a; background: var(--p1); }
+    .lobby input, .lobby select { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(140, 200, 255, .22); background: #060c16; color: var(--ink); font: inherit; font-size: 14px; user-select: text; -webkit-user-select: text; }
+    .lobby input { font-size: 16px; }
+    .lobby select:disabled { opacity: .55; }
+    .lobby input:focus-visible, .lobby button:focus-visible, .lobby select:focus-visible { outline: 2px solid var(--p1); outline-offset: 2px; }
+    .lobby .btn-row { display: flex; gap: 10px; margin-top: 16px; }
+    .lobby button { flex: 1; min-height: 42px; border: 0; border-radius: 10px; padding: 9px 12px; font: inherit; font-weight: 800; letter-spacing: .06em; cursor: pointer; color: #04121a; background: var(--p1); }
     .lobby button.alt { color: var(--ink); background: #16253a; border: 1px solid rgba(140, 200, 255, .22); }
+    .lobby button:disabled { opacity: .4; cursor: not-allowed; }
     .role-picker { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 18px 0 4px; }
-    .role-picker button { min-height: 68px; padding: 10px; color: var(--ink); background: #101e31; border: 1px solid rgba(140, 200, 255, .18); }
+    .role-picker button { min-height: 64px; padding: 10px; color: var(--ink); background: #101e31; border: 1px solid rgba(140, 200, 255, .18); }
     .role-picker button.active { color: #04121a; background: var(--p1); border-color: var(--p1); }
     .role-picker strong, .role-picker small { display: block; }
     .role-picker small { margin-top: 4px; font-size: 10px; letter-spacing: .06em; opacity: .76; }
-    .lobby button:disabled { opacity: .4; cursor: not-allowed; }
     .lobby .error { min-height: 20px; margin-top: 12px; color: #ff8fa8; font-size: 13px; }
     .lobby .note { color: #8fa8c4; font-size: 12px; }
     .lobby .eyebrow { color: var(--p2); font-size: 10px; font-weight: 800; letter-spacing: .24em; }
-    .slot { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 14px; margin-top: 10px; border-radius: 12px; border: 1px solid rgba(140, 200, 255, .16); background: #0a1423; }
-    .slot.host { border-left: 4px solid var(--p1); }
-    .slot.guest { border-left: 4px solid var(--p2); }
-    .slot b { display: block; font-size: 14px; word-break: break-all; }
-    .slot small { color: var(--muted); font-size: 11px; letter-spacing: .1em; }
-    .slot .status { font-size: 11px; font-weight: 800; letter-spacing: .1em; white-space: nowrap; }
-    .slot .status.on { color: var(--p1); }
-    .slot.guest .status.on { color: var(--p2); }
-    @media (max-width: 480px) { .lobby .panel { padding: 20px; } .lobby h1 { font-size: 28px; } }
+    .invite-code { font-size: 30px; font-weight: 900; letter-spacing: .3em; text-align: center; padding: 9px; margin: 4px 0 12px; border-radius: 12px; background: #0a1423; border: 1px solid rgba(94,219,255,.35); color: var(--p1); text-shadow: 0 0 24px rgba(94,219,255,.45); user-select: all; }
+    .room-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+    .room-head h2 { margin: 0; }
+    .room-head h2 span { color: var(--p1); letter-spacing: .14em; }
+    .room-count { padding: 5px 9px; border-radius: 99px; background: rgba(94, 219, 255, .1); color: var(--p1); font-size: 10px; font-weight: 800; letter-spacing: .1em; white-space: nowrap; }
+    .settings-box { padding: 12px; margin: 12px 0 14px; border: 1px solid rgba(140, 200, 255, .14); border-radius: 12px; background: #0a1423; }
+    .settings-grid { display: grid; grid-template-columns: 1fr 1fr 1.2fr; gap: 9px; }
+    .settings-grid label { margin: 0; }
+    .settings-summary { margin-top: 9px; color: #a9c3dd; font-size: 12px; line-height: 1.4; }
+    .player-list { display: grid; gap: 7px; max-height: 260px; overflow-y: auto; }
+    .player-row { display: grid; grid-template-columns: 9px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(140, 200, 255, .12); background: #0a1423; }
+    .player-row.is-me { border-color: rgba(94, 219, 255, .38); background: rgba(94, 219, 255, .07); }
+    .player-dot { width: 9px; height: 9px; border-radius: 99px; box-shadow: 0 0 9px currentColor; }
+    .player-main { min-width: 0; }
+    .player-name { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .player-sub { margin-top: 2px; font-size: 9px; letter-spacing: .12em; color: #7f9bb9; }
+    .badge { padding: 2px 5px; border-radius: 4px; font-size: 8px; letter-spacing: .1em; color: #8fb0cf; background: rgba(255, 255, 255, .06); }
+    .badge.ready { color: #7cf29b; background: rgba(124, 242, 155, .1); }
+    .badge.team-a { color: #38e1ff; background: rgba(56, 225, 255, .1); }
+    .badge.team-b { color: #ff5d8f; background: rgba(255, 93, 143, .1); }
+    .team-picks { display: flex; gap: 4px; }
+    .team-picks button { min-height: 26px; width: 28px; padding: 0; border-radius: 6px; font-size: 10px; color: #8fb0cf; background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .1); }
+    .team-picks button.active.team-a { color: #04121a; background: #38e1ff; }
+    .team-picks button.active.team-b { color: #04121a; background: #ff5d8f; }
+    .invite-row { display: flex; gap: 7px; margin-top: 13px; }
+    .invite-row input { flex: 1; font-size: 11px; }
+    .invite-row button { flex: 0 0 auto; min-height: 34px; padding: 0 10px; font-size: 10px; }
+    .settings-note { margin-top: 8px; font-size: 11px; color: #8fa8c4; }
+    @media (max-width: 520px) { .lobby .panel { padding: 18px; } .lobby h1 { font-size: 28px; } .settings-grid { grid-template-columns: 1fr; } .player-list { max-height: 220px; } }
   </style>
 </head>
 <body>
@@ -44,37 +65,23 @@
     <canvas id="arena" aria-label="Sumo Arena game area"></canvas>
     <div class="vignette"></div>
 
-    <header class="hud">
-      <div class="player-card p1">
-        <div class="pc-name"><span id="pcName1">PLAYER 1</span> <span class="tag">CYAN</span></div>
-        <div class="pc-keys">WASD · <b>SPACE</b> dash</div>
-        <div class="pips" id="pips1"></div>
-      </div>
-      <div class="hud-center">
-        <div class="round-label" id="roundLabel">ROUND 1</div>
-        <div class="first-to">FIRST TO 5</div>
-      </div>
-      <div class="player-card p2">
-        <div class="pc-name"><span class="tag">PINK</span> <span id="pcName2">PLAYER 2</span></div>
-        <div class="pc-keys">WASD · <b>SPACE</b> dash</div>
-        <div class="pips" id="pips2"></div>
-      </div>
-    </header>
+    <aside class="leaderboard" id="leaderboard" aria-label="Live scoreboard">
+      <div class="lb-head"><div class="lb-round" id="lbRound">ROUND 1 / 3</div><div class="lb-mode" id="lbMode">FREE-FOR-ALL</div></div>
+      <div class="lb-body" id="lbBody"></div>
+    </aside>
 
     <div class="hintbar"><kbd>P</kbd> pause <span>·</span> hold still to <b>brace</b></div>
     <button class="mute" id="muteBtn" type="button" aria-label="Toggle sound">SOUND ON</button>
 
     <div class="overlay hidden" id="startScreen">
-      <button class="cta" id="startBtn" type="button" hidden>START</button>
+      <div class="panel small"><div class="eyebrow">ONLINE MATCH</div><h2>GET READY</h2></div>
     </div>
     <div class="overlay hidden" id="endScreen">
       <div class="panel small">
         <div class="eyebrow">MATCH OVER</div>
         <h2 class="end-title" id="endTitle">CYAN WINS</h2>
-        <div class="final-score">
-          <span id="endScore1" class="p1c">0</span><em>—</em><span id="endScore2" class="p2c">0</span>
-        </div>
-        <button class="cta" id="againBtn" type="button">BACK TO LOBBY</button>
+        <div class="results" id="resultsBody"></div>
+        <button class="cta" id="againBtn" type="button">LEAVE ROOM</button>
       </div>
     </div>
     <div class="overlay hidden" id="pauseScreen">
@@ -84,7 +91,7 @@
         <p class="tagline" id="pauseNote">Press <kbd>P</kbd> to resume.</p>
         <div class="btn-row">
           <button class="ghost" id="resumeBtn" type="button">Resume</button>
-          <button class="ghost" id="restartBtn" type="button">Back to lobby</button>
+          <button class="ghost" id="restartBtn" type="button">Leave room</button>
         </div>
       </div>
     </div>
@@ -94,14 +101,15 @@
         <div class="eyebrow">SUMO ARENA · ONLINE</div>
         <div id="introView">
           <h1>SUMO<span>ARENA</span></h1>
-          <p>Two players, one shrinking ring. Shove your friend out before you slip.</p>
-          <p>Host a room and send the invite link, or join one with a 5-letter code. First to 5 rounds wins — up to 5 rooms can run at once.</p>
+          <p>Two to ten players, one shrinking ring. Shove your friends out before you slip.</p>
+          <p>Host a room, choose the rules, and send the invite link. Up to 5 rooms can run at once.</p>
           <p class="note"><b>WASD</b> move · hold still to brace · <b>Space</b> dash · <b>P</b> pause.</p>
           <div class="btn-row">
             <button id="playBtn" type="button">PLAY</button>
             <button id="landingIntroBtn" type="button" class="alt">Landing page</button>
           </div>
         </div>
+
         <div id="menuView" class="hidden">
           <h1>SUMO<span>ARENA</span></h1>
           <p>Pick a name, then choose how you want to enter the ring.</p>
@@ -122,29 +130,29 @@
           <div class="btn-row">
             <button id="landingMenuBtn" type="button" class="alt">Back to landing page</button>
           </div>
-          <div id="inviteBox" class="hidden">
-            <label>ROOM CODE</label>
-            <div class="invite-code" id="inviteCode"></div>
-            <label for="inviteLink">INVITE LINK — share it with your friend</label>
-            <input id="inviteLink" type="text" readonly>
-            <div class="btn-row">
-              <button id="copyBtn" type="button" class="alt">Copy link</button>
-              <button id="cancelBtn" type="button" class="alt">Leave room</button>
-            </div>
-          </div>
-          <div class="btn-row" id="lobbyLeaveRow" hidden>
-            <button id="leaveBtn" type="button" class="alt">Leave room</button>
-          </div>
         </div>
 
         <div id="roomView" class="hidden">
-          <h2>ROOM <span id="roomCode"></span></h2>
-          <p>Waiting for both players to be ready. The host starts the match.</p>
-          <div class="slot host"><div><b id="hostName">—</b><small>PLAYER 1 · CYAN</small></div><span class="status" id="hostReady">EMPTY</span></div>
-          <div class="slot guest"><div><b id="guestName">Waiting…</b><small>PLAYER 2 · PINK</small></div><span class="status" id="guestReady">EMPTY</span></div>
+          <div class="room-head"><h2>ROOM <span id="roomCode"></span></h2><span class="room-count" id="roomCount">0 / 2</span></div>
+          <p id="roomStatusText">Waiting for players. The host starts the match.</p>
+          <div class="settings-box">
+            <div class="settings-grid" id="settingsControls">
+              <label for="maxPlayersSelect">MAX PLAYERS<select id="maxPlayersSelect"></select></label>
+              <label for="roundsSelect">ROUNDS<select id="roundsSelect"></select></label>
+              <label for="modeSelect">GAME MODE<select id="modeSelect"><option value="ffa">Free-for-all</option><option value="team">Team match</option></select></label>
+            </div>
+            <div class="settings-summary" id="settingsSummary"></div>
+          </div>
+          <div class="player-list" id="playerList"></div>
           <div class="btn-row">
             <button id="readyBtn" type="button" disabled>Ready</button>
+            <button id="startBtn" type="button" class="hidden">Start match</button>
             <button id="exitBtn" type="button" class="alt">Leave</button>
+          </div>
+          <div class="settings-note" id="startNote"></div>
+          <div class="invite-row" id="inviteRow">
+            <input id="inviteLink" type="text" readonly aria-label="Invite link">
+            <button id="copyBtn" type="button" class="alt">Copy link</button>
           </div>
         </div>
 
@@ -154,371 +162,6 @@
   </div>
 
   <script type="module" src="game.js"></script>
-  <script type="module">
-    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
-    import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-    import {
-      getDatabase, ref, set, update, get, onValue, runTransaction, onDisconnect, remove,
-    } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
-    import { firebaseConfig } from "./config.js";
-
-    const db = getDatabase(initializeApp(firebaseConfig));
-    const auth = getAuth();
-    const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    const $ = (id) => document.getElementById(id);
-    const ui = {
-      lobby: $("lobbyUi"), intro: $("introView"), play: $("playBtn"),
-      landingIntro: $("landingIntroBtn"), landingMenu: $("landingMenuBtn"),
-      menuView: $("menuView"), roomView: $("roomView"),
-      name: $("nameInput"), code: $("codeInput"), joinFields: $("joinFields"),
-      hostMode: $("hostModeBtn"), joinMode: $("joinModeBtn"),
-      create: $("createBtn"), join: $("joinBtn"), invite: $("inviteBox"),
-      inviteCode: $("inviteCode"), link: $("inviteLink"), copy: $("copyBtn"), cancel: $("cancelBtn"),
-      leaveRow: $("lobbyLeaveRow"), leave: $("leaveBtn"),
-      roomCode: $("roomCode"), hostName: $("hostName"), guestName: $("guestName"),
-      hostReady: $("hostReady"), guestReady: $("guestReady"),
-      ready: $("readyBtn"), exit: $("exitBtn"), error: $("lobbyError"),
-    };
-
-    let user = null, code = "", role = "", me = null, opponent = null;
-    let roomRef = null, hostRef = null, guestRef = null, slotRef = null;
-    let unsubs = [], disconnectRoom = null, disconnectGuest = null, disconnectSlot = null;
-    let leaving = false, starting = false, inGame = false, hadGuest = false, myReady = false, signedIn = false, finished = false;
-    let hostData = null, guestData = null, statusData = null, guestSeen = false, selectedMode = "host";
-
-    const showError = (text = "") => { ui.error.textContent = text; };
-    const validName = (n) => /^[A-Za-z0-9 _-]{1,16}$/.test(n);
-    const readName = () => {
-      const n = ui.name.value.trim();
-      if (!validName(n)) { showError("Use 1–16 letters, numbers, space, - or _."); return null; }
-      showError();
-      return n;
-    };
-    const newCode = () => Array.from({ length: 5 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join("");
-    const remember = (name) => localStorage.setItem("sumoName", name);
-
-    function selectMode(mode) {
-      selectedMode = mode === "join" ? "join" : "host";
-      const joining = selectedMode === "join";
-      ui.hostMode.classList.toggle("active", !joining);
-      ui.joinMode.classList.toggle("active", joining);
-      ui.joinFields.classList.toggle("hidden", !joining);
-      ui.create.classList.toggle("hidden", joining);
-      ui.join.classList.toggle("hidden", !joining);
-      enableButtons();
-      if (joining) ui.code.focus();
-    }
-
-    async function takeSlot(roomCode) {
-      for (let i = 0; i < 5; i++) {
-        const slot = ref(db, `slots/${i}`);
-        const res = await runTransaction(slot, (current) =>
-          current === null || current.uid === user.uid ? { uid: user.uid, code: roomCode } : current);
-        const v = res.snapshot.val();
-        if (res.committed && v && v.uid === user.uid && v.code === roomCode) return slot;
-      }
-      return null;
-    }
-
-    function enableButtons(force = false, keepError = false) {
-      const ok = signedIn && !leaving && !role && validName(ui.name.value.trim());
-      ui.create.disabled = force || !ok || selectedMode !== "host";
-      ui.join.disabled = force || !ok || selectedMode !== "join";
-      if (ok && !force && !keepError) showError();
-    }
-
-    function showMenu(message) {
-      if (inGame) window.dispatchEvent(new CustomEvent("sumo:stop"));
-      inGame = false;
-      for (const un of unsubs) un();
-      unsubs = [];
-      if (!leaving) {
-        if (disconnectRoom) disconnectRoom.cancel().catch(() => {});
-        if (disconnectGuest) disconnectGuest.cancel().catch(() => {});
-        if (disconnectSlot) disconnectSlot.cancel().catch(() => {});
-      }
-      roomRef = hostRef = guestRef = slotRef = null;
-      disconnectRoom = disconnectGuest = disconnectSlot = null;
-      hostData = guestData = statusData = null;
-      guestSeen = hadGuest = starting = myReady = finished = false;
-      role = "";
-      ui.lobby.classList.remove("hidden");
-      ui.intro.classList.add("hidden");
-      ui.menuView.classList.remove("hidden");
-      ui.roomView.classList.add("hidden");
-      ui.invite.classList.add("hidden");
-      ui.leaveRow.hidden = true;
-      ui.code.readOnly = false;
-      ui.ready.disabled = true;
-      selectMode("host");
-      enableButtons();
-      $("game").classList.add("menu-open");
-      showError(message || "");
-    }
-
-    function renderRoom() {
-      if (!hostData || statusData === null) return;
-      const guest = role === "host" ? guestData : guestData && guestData.uid === user.uid ? guestData : null;
-      if (role === "host") {
-        if (guest && !hadGuest) {
-          hadGuest = true;
-          ui.ready.disabled = false;
-          ui.menuView.classList.add("hidden");
-          ui.invite.classList.add("hidden");
-          ui.leaveRow.hidden = true;
-          ui.roomCode.textContent = code;
-          ui.roomView.classList.remove("hidden");
-        }
-        if (!guest && hadGuest) {
-          hadGuest = false;
-          ui.ready.disabled = true;
-          update(hostRef, { ready: false }).catch(() => {});
-          if (inGame && !finished) opponentLeft();
-        }
-        if (guest) opponent = { uid: guest.uid, name: guest.name };
-        myReady = !!hostData.ready;
-      } else {
-        if (!guestData) {
-          if (guestSeen) showMenu("Your spot was removed.");
-          return;
-        }
-        guestSeen = true;
-        opponent = { uid: hostData.uid, name: hostData.name };
-        myReady = !!guestData.ready;
-      }
-      ui.hostName.textContent = hostData.name;
-      ui.hostReady.textContent = hostData.ready ? "READY" : "NOT READY";
-      ui.hostReady.classList.toggle("on", !!hostData.ready);
-      ui.guestName.textContent = guest ? guest.name : "Waiting…";
-      ui.guestReady.textContent = guest ? (guest.ready ? "READY" : "NOT READY") : "EMPTY";
-      ui.guestReady.classList.toggle("on", !!guest && !!guest.ready);
-      ui.ready.textContent = myReady ? "Not ready" : "Ready";
-      if (statusData === "playing") { beginGame({ host: hostData }); return; }
-      if (statusData === "waiting" && hostData.ready && guest && guest.ready && !starting) {
-        starting = true;
-        set(ref(db, `rooms/${code}/status`), "playing").catch(() => {});
-      }
-    }
-
-    function watchRoom() {
-      unsubs.push(onValue(ref(db, `rooms/${code}/status`), (snap) => {
-        if (leaving) return;
-        if (!snap.exists()) { if (!finished) showMenu("The host left the match."); return; }
-        statusData = snap.val();
-        renderRoom();
-      }));
-      unsubs.push(onValue(hostRef, (snap) => {
-        if (leaving) return;
-        hostData = snap.val();
-        if (!hostData) { showMenu("The host left the match."); return; }
-        renderRoom();
-      }));
-      unsubs.push(onValue(guestRef, (snap) => {
-        if (leaving) return;
-        guestData = snap.val();
-        renderRoom();
-      }));
-    }
-
-    function beginGame(room) {
-      if (inGame) return;
-      inGame = true;
-      if (role === "guest") {
-        unsubs.push(onValue(ref(db, `rooms/${code}/state/match`), (snap) => {
-          const m = snap.val();
-          if (m && inGame) window.dispatchEvent(new CustomEvent("sumo:match", { detail: m }));
-        }));
-      }
-      const statePath = `rooms/${code}/state`;
-      const otherRole = role === "host" ? "guest" : "host";
-      unsubs.push(onValue(ref(db, `${statePath}/${otherRole}`), (snap) => {
-        const v = snap.val();
-        if (v && inGame) window.dispatchEvent(new CustomEvent("sumo:opponent", { detail: v }));
-      }));
-      unsubs.push(onValue(ref(db, `${statePath}/pause`), (snap) => {
-        if (inGame) window.dispatchEvent(new CustomEvent("sumo:pause", { detail: snap.val() }));
-      }));
-      window.sumoNet = {
-        statePath,
-        writeOwn: (data) => set(ref(db, `${statePath}/${role}`), data),
-        writeMatch: (data) => set(ref(db, `${statePath}/match`), data),
-        setPause: (paused) => paused
-          ? set(ref(db, `${statePath}/pause`), { by: role, at: Date.now() })
-          : remove(ref(db, `${statePath}/pause`)),
-      };
-      ui.lobby.classList.add("hidden");
-      $("game").classList.remove("menu-open");
-      window.dispatchEvent(new CustomEvent("sumo:start", {
-        detail: { code, role, me, opponent: opponent || room.host, statePath },
-      }));
-    }
-
-    function opponentLeft() {
-      if (!inGame) return;
-      window.dispatchEvent(new CustomEvent("sumo:opponent-left"));
-      window.sumoLeave("Your opponent left.");
-    }
-
-    window.sumoLeave = (message = "Match over.") => {
-      if (leaving) return;
-      leaving = true;
-      const oldRole = role, oldRoom = roomRef, oldGuest = guestRef, oldSlot = slotRef;
-      const od = oldRole === "host" ? disconnectRoom : disconnectGuest;
-      const slotOd = oldRole === "host" ? disconnectSlot : null;
-      for (const un of unsubs) un();
-      unsubs = [];
-      const cleanup = oldRole === "host"
-        ? Promise.all([remove(oldRoom), oldSlot ? remove(oldSlot) : null])
-        : oldRole === "guest" ? remove(oldGuest) : Promise.resolve();
-      cleanup.then(() => {
-        if (od) od.cancel().catch(() => {});
-        if (slotOd) slotOd.cancel().catch(() => {});
-      }).catch(() => {}).then(() => {
-        leaving = false;
-        enableButtons(false, true);
-      });
-      showMenu(message);
-    };
-
-    async function createRoom() {
-      const name = readName();
-      if (!name) return;
-      remember(name);
-      enableButtons(true);
-      let made = "", madeSlot = null, madeRoomOd = null, madeSlotOd = null;
-      try {
-        for (let tries = 0; tries < 20 && !made; tries++) {
-          const candidate = newCode();
-          const slot = await takeSlot(candidate);
-          if (!slot) { showError("All 5 rooms are in use. Try again later."); break; }
-          const slotOd = onDisconnect(slot);
-          await slotOd.remove().catch(() => {});
-          try {
-            let fresh = false;
-            const candidateRef = ref(db, `rooms/${candidate}`);
-            const res = await runTransaction(candidateRef, (current) => {
-              fresh = current === null;
-              return fresh ? { host: { uid: user.uid, name, ready: false }, status: "waiting" } : current;
-            });
-            if (!fresh || !res.committed) {
-              await remove(slot).catch(() => {});
-              slotOd.cancel().catch(() => {});
-              continue;
-            }
-            const roomOd = onDisconnect(candidateRef);
-            await roomOd.remove().catch(() => {});
-            made = candidate; madeSlot = slot; madeRoomOd = roomOd; madeSlotOd = slotOd;
-          } catch (e) {
-            await remove(slot).catch(() => {});
-            slotOd.cancel().catch(() => {});
-            throw e;
-          }
-        }
-      } catch (e) { showError("Could not create a room. Check your connection."); }
-      if (!made) { enableButtons(false); if (!ui.error.textContent) showError("Could not make a room. Try again."); return; }
-
-      code = made; role = "host"; me = { uid: user.uid, name };
-      opponent = null; hadGuest = false; starting = false;
-      roomRef = ref(db, `rooms/${code}`);
-      hostRef = ref(db, `rooms/${code}/host`);
-      guestRef = ref(db, `rooms/${code}/guest`);
-      slotRef = madeSlot;
-      disconnectRoom = madeRoomOd;
-      disconnectSlot = madeSlotOd;
-      ui.link.value = `${location.origin}${location.pathname.replace(/[^/]*$/, "")}#${code}`;
-      ui.inviteCode.textContent = code;
-      ui.invite.classList.remove("hidden");
-      ui.leaveRow.hidden = false;
-      showError(`Room ${code} created. Send the link to your friend.`);
-      watchRoom();
-    }
-
-    async function joinRoom() {
-      const name = readName();
-      if (!name) return;
-      remember(name);
-      const candidate = ui.code.value.trim().toUpperCase();
-      if (!/^[A-HJ-NP-Z2-9]{5}$/.test(candidate)) { showError("Codes are 5 characters, without 0, O, 1 or I."); return; }
-      enableButtons(true);
-      try {
-        const snap = await get(ref(db, `rooms/${candidate}`));
-        const v = snap.val();
-        if (!v || !v.host || v.status !== "waiting") {
-          showError("Room not found or already started");
-          enableButtons(false);
-          return;
-        }
-        guestRef = ref(db, `rooms/${candidate}/guest`);
-        const res = await runTransaction(guestRef, (current) =>
-          current === null ? { uid: user.uid, name, ready: false } : current);
-        if (!res.committed) { showError("Room is full"); enableButtons(false); return; }
-        code = candidate; role = "guest"; me = { uid: user.uid, name };
-        opponent = { uid: v.host.uid, name: v.host.name };
-        roomRef = ref(db, `rooms/${code}`);
-        hostRef = ref(db, `rooms/${code}/host`);
-        const od = onDisconnect(guestRef);
-        await od.remove().catch(() => {});
-        disconnectGuest = od;
-        ui.code.readOnly = true;
-        ui.roomCode.textContent = code;
-        ui.menuView.classList.add("hidden");
-        ui.roomView.classList.remove("hidden");
-        ui.ready.disabled = false;
-        showError();
-        watchRoom();
-      } catch (e) { showError("Could not join. Check your connection."); }
-      enableButtons(false);
-    }
-
-    window.addEventListener("sumo:finished", () => { finished = true; });
-
-    const hideIntro = () => {
-      ui.intro.classList.add("hidden");
-      ui.menuView.classList.remove("hidden");
-    };
-    ui.play.addEventListener("click", () => { ui.play.blur(); hideIntro(); ui.name.focus(); });
-    const goToLanding = () => { location.href = "index.html"; };
-    ui.landingIntro.addEventListener("click", goToLanding);
-    ui.landingMenu.addEventListener("click", goToLanding);
-    ui.hostMode.addEventListener("click", () => { ui.hostMode.blur(); selectMode("host"); });
-    ui.joinMode.addEventListener("click", () => { ui.joinMode.blur(); selectMode("join"); });
-    ui.name.addEventListener("input", () => enableButtons());
-    ui.code.addEventListener("input", () => { ui.code.value = ui.code.value.toUpperCase(); enableButtons(); });
-    ui.create.addEventListener("click", () => { ui.create.blur(); createRoom(); });
-    ui.join.addEventListener("click", () => { ui.join.blur(); joinRoom(); });
-    ui.copy.addEventListener("click", async () => {
-      ui.copy.blur();
-      try { await navigator.clipboard.writeText(ui.link.value); showError("Link copied."); }
-      catch (e) { ui.link.select(); showError("Select and copy the link above."); }
-    });
-    ui.cancel.addEventListener("click", () => { ui.cancel.blur(); window.sumoLeave("Room closed."); });
-    ui.leave.addEventListener("click", () => { ui.leave.blur(); window.sumoLeave("You left the room."); });
-    ui.exit.addEventListener("click", () => { ui.exit.blur(); window.sumoLeave("You left the room."); });
-    ui.ready.addEventListener("click", () => {
-      ui.ready.blur();
-      const field = role === "host" ? hostRef : guestRef;
-      if (field) update(field, { ready: !myReady }).catch(() => showError("Could not update ready state."));
-    });
-
-    try {
-      const params = new URLSearchParams(location.search);
-      const invited = (params.get("room") || location.hash.slice(1) || "").toUpperCase();
-      const requestedMode = params.get("mode");
-      const requestedName = params.get("name") || "";
-      const notice = params.get("msg");
-      if (/^[A-HJ-NP-Z2-9]{5}$/.test(invited)) {
-        ui.code.value = invited;
-        hideIntro();
-        selectMode("join");
-      }
-      ui.name.value = requestedName || localStorage.getItem("sumoName") || "";
-      if (requestedMode === "join" || requestedMode === "host") { hideIntro(); selectMode(requestedMode); }
-      enableButtons();
-      user = (await signInAnonymously(auth)).user;
-      signedIn = true;
-      enableButtons();
-      if (notice) showError(notice);
-    } catch (e) { showError("Could not sign in. Check your connection."); }
-  </script>
+  <script type="module" src="play.js"></script>
 </body>
 </html>
