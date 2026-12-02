@@ -272,6 +272,7 @@
   /* ---------------- Input ---------------- */
 
   const keys = new Set();
+  const touchInput = { x: 0, y: 0 }; // analog joystick for local/touch player
   const KEYS_P1 = { up: 'KeyW', left: 'KeyA', down: 'KeyS', right: 'KeyD' };
   const KEYS_P2 = { up: 'ArrowUp', left: 'ArrowLeft', down: 'ArrowDown', right: 'ArrowRight' };
   const BLOCK = new Set([
@@ -281,6 +282,10 @@
 
   function inputOf(i) {
     if (state.online && !isMine(i)) return { x: 0, y: 0 };
+    const local = state.online ? isMine(i) : i === 0;
+    if (local && (touchInput.x || touchInput.y)) {
+      return { x: touchInput.x, y: touchInput.y };
+    }
     const k = state.online ? KEYS_P1 : i === 0 ? KEYS_P1 : KEYS_P2;
     let x = (keys.has(k.right) ? 1 : 0) - (keys.has(k.left) ? 1 : 0);
     let y = (keys.has(k.down) ? 1 : 0) - (keys.has(k.up) ? 1 : 0);
@@ -1175,11 +1180,10 @@
     controls.className = 'touch-controls';
     controls.setAttribute('aria-label', 'Mobile game controls');
     controls.innerHTML = `
-      <div class="touch-pad" aria-label="Move">
-        <button class="up" data-code="KeyW" aria-label="Move up">▲</button>
-        <button class="left" data-code="KeyA" aria-label="Move left">◀</button>
-        <button class="down" data-code="KeyS" aria-label="Move down">▼</button>
-        <button class="right" data-code="KeyD" aria-label="Move right">▶</button>
+      <div class="touch-joystick" aria-label="Move joystick">
+        <div class="joystick-base">
+          <div class="joystick-knob"></div>
+        </div>
       </div>
       <div class="touch-actions">
         <button class="settings" data-action="settings" aria-label="Open game settings">SETTINGS</button>
@@ -1196,6 +1200,8 @@
     mobileSoundButton = controls.querySelector('[data-action="sound"]');
     const settingsButton = controls.querySelector('[data-action="settings"]');
     const settingsPanel = controls.querySelector('.touch-settings-panel');
+    const joystick = controls.querySelector('.touch-joystick');
+    const knob = controls.querySelector('.joystick-knob');
     settingsButton.addEventListener('pointerdown', (event) => {
       event.preventDefault();
       settingsPanel.classList.toggle('hidden');
@@ -1209,6 +1215,42 @@
       toggleMute();
     });
     updateOrientationControl();
+
+    const setKnob = (dx, dy) => {
+      knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+    };
+    const resetJoystick = () => {
+      touchInput.x = 0;
+      touchInput.y = 0;
+      setKnob(0, 0);
+    };
+    const updateJoystick = (event) => {
+      const rect = joystick.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      let dx = event.clientX - cx;
+      let dy = event.clientY - cy;
+      const radius = rect.width * 0.34;
+      const dist = Math.hypot(dx, dy) || 1;
+      if (dist > radius) { dx = dx / dist * radius; dy = dy / dist * radius; }
+      setKnob(dx, dy);
+      const mag = Math.min(1, Math.hypot(dx, dy) / (radius * 0.2));
+      const inv = 1 / (Math.hypot(dx, dy) || 1);
+      touchInput.x = dx * inv * mag;
+      touchInput.y = dy * inv * mag;
+    };
+    joystick.addEventListener('pointerdown', (event) => {
+      event.preventDefault();
+      joystick.setPointerCapture?.(event.pointerId);
+      updateJoystick(event);
+    });
+    joystick.addEventListener('pointermove', (event) => {
+      if (!joystick.hasPointerCapture?.(event.pointerId)) return;
+      updateJoystick(event);
+    });
+    joystick.addEventListener('pointerup', resetJoystick);
+    joystick.addEventListener('pointercancel', resetJoystick);
+    joystick.addEventListener('lostpointercapture', resetJoystick);
 
     for (const button of controls.querySelectorAll('[data-code]')) {
       const code = button.dataset.code;
@@ -1273,12 +1315,20 @@
     keys.delete(e.code);
   });
 
+  const resetTouchJoystick = () => {
+    touchInput.x = 0; touchInput.y = 0;
+    const knob = document.querySelector('.joystick-knob');
+    if (knob) knob.style.transform = 'translate(-50%, -50%)';
+  };
+
   window.addEventListener('blur', () => {
     keys.clear();
+    resetTouchJoystick();
     if (state.mode === 'playing' || state.mode === 'countdown') togglePause();
   });
 
   document.addEventListener('visibilitychange', () => {
+    if (document.hidden) resetTouchJoystick();
     if (document.hidden && (state.mode === 'playing' || state.mode === 'countdown')) togglePause();
   });
 

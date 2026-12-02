@@ -6,7 +6,7 @@ Two-player browser sumo game. `index.html` is the public landing page and `play.
 
 Choose **Local 2-player** on the landing page to play on one keyboard. Player 1 uses **WASD** + **Space** to dash; Player 2 uses the **arrow keys** + **Enter** to dash. No Firebase connection is needed for local play.
 
-On touch-first devices, the online game shows an on-screen movement pad, **Dash**, and **Pause** buttons for the local player. For two-player mobile games, each friend should join the same online room from their own device.
+On touch-first devices, the online game shows an on-screen movement joystick, **Dash**, and **Pause** buttons for the local player. For two-player mobile games, each friend should join the same online room from their own device.
 
 ## Set up Firebase (once)
 

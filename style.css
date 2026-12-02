@@ -173,10 +173,12 @@ canvas { display: block; width: 100%; height: 100%; }
 .touch-controls { display: none; }
 @media (pointer: coarse), (max-width: 900px) {
   .touch-controls { position: fixed; z-index: 30; inset: auto 0 18px; display: flex; align-items: end; justify-content: space-between; padding: 0 18px; pointer-events: none; user-select: none; -webkit-user-select: none; }
-  .touch-pad { display: grid; grid-template-columns: repeat(3, 54px); grid-template-rows: repeat(2, 54px); gap: 5px; pointer-events: auto; }
-  .touch-pad button, .touch-actions button { display: grid; place-items: center; border: 1px solid rgba(196,239,255,.32); border-radius: 16px; background: rgba(7,22,39,.78); color: #e8f9ff; box-shadow: 0 8px 20px rgba(0,0,0,.25); font: 900 16px/1 system-ui, sans-serif; touch-action: none; }
-  .touch-pad button:active, .touch-actions button:active { background: rgba(94,219,255,.82); color: #04121a; transform: scale(.94); }
-  .touch-pad .up { grid-column: 2; grid-row: 1; }.touch-pad .left { grid-column: 1; grid-row: 2; }.touch-pad .down { grid-column: 2; grid-row: 2; }.touch-pad .right { grid-column: 3; grid-row: 2; }
+  .touch-joystick { width: 140px; height: 140px; pointer-events: auto; touch-action: none; }
+  .joystick-base { position: relative; width: 100%; height: 100%; border-radius: 50%; border: 1px solid rgba(196,239,255,.32); background: radial-gradient(circle at 35% 35%, rgba(94,219,255,.18), rgba(7,22,39,.78) 65%); box-shadow: 0 8px 20px rgba(0,0,0,.25), inset 0 0 0 2px rgba(255,255,255,.04); }
+  .joystick-base::after { content: ""; position: absolute; inset: 24%; border-radius: 50%; border: 1px solid rgba(196,239,255,.12); }
+  .joystick-knob { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; border-radius: 50%; transform: translate(-50%, -50%); border: 1px solid rgba(196,239,255,.45); background: radial-gradient(circle at 35% 35%, rgba(232,249,255,.95), rgba(94,219,255,.85)); box-shadow: 0 6px 16px rgba(0,0,0,.35); }
+  .touch-actions button { display: grid; place-items: center; border: 1px solid rgba(196,239,255,.32); border-radius: 16px; background: rgba(7,22,39,.78); color: #e8f9ff; box-shadow: 0 8px 20px rgba(0,0,0,.25); font: 900 16px/1 system-ui, sans-serif; touch-action: none; }
+  .touch-actions button:active { background: rgba(94,219,255,.82); color: #04121a; transform: scale(.94); }
   .touch-actions { position: relative; display: grid; grid-template-columns: 74px; gap: 9px; pointer-events: auto; }.touch-actions .dash { width: 74px; height: 74px; border-radius: 99px; color: #04121a; background: var(--p1); }.touch-actions .pause, .touch-actions .settings { height: 38px; border-radius: 12px; font-size: 10px; letter-spacing: .08em; }
   .touch-settings-panel { position: absolute; right: 0; bottom: calc(100% + 10px); display: grid; width: 128px; gap: 7px; padding: 8px; border: 1px solid rgba(196,239,255,.26); border-radius: 14px; background: rgba(7,22,39,.94); box-shadow: 0 12px 30px rgba(0,0,0,.35); }.touch-settings-panel button { min-height: 36px; border-radius: 10px; font-size: 10px; letter-spacing: .06em; }
   /* Keep utility buttons out of the Dash button's lower-right touch zone. */
@@ -186,7 +188,8 @@ canvas { display: block; width: 100%; height: 100%; }
 }
 @media (max-width: 390px) {
   .touch-controls { padding: 0 10px 12px; }
-  .touch-pad { grid-template-columns: repeat(3, 48px); grid-template-rows: repeat(2, 48px); gap: 4px; }
+  .touch-joystick { width: 118px; height: 118px; }
+  .joystick-knob { width: 48px; height: 48px; }
   .touch-actions { grid-template-columns: 66px; gap: 7px; }
   .touch-actions .dash { width: 66px; height: 66px; }
   .touch-actions .pause, .touch-actions .settings { height: 34px; }
