@@ -26,7 +26,7 @@ Run `npm run build`. Deploy the generated `dist/` folder to Firebase Hosting, Ne
 
 1. Open the URL printed by `npm run dev` (or the deployed site), then choose **Host** or **Join** on the landing page.
 2. Enter a name (1–16 letters, numbers, space, `-` or `_`), then **Create room**.
-3. Copy the invite link (`?room=CODE`) and send it to your friend.
+3. Copy the invite link (`#CODE`) and send it to your friend.
 4. Your friend opens the link, enters a name and joins. The code is prefilled and Create is hidden.
 5. Both click **Ready** (the host's Ready unlocks when the guest joins), then the host starts the match.
 

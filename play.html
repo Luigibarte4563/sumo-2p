@@ -15,6 +15,7 @@
     .lobby label { display: block; margin: 14px 0 6px; font-size: 11px; font-weight: 800; letter-spacing: .16em; color: var(--muted); }
     .lobby input { width: 100%; padding: 12px 14px; border-radius: 10px; border: 1px solid rgba(140, 200, 255, .22); background: #060c16; color: var(--ink); font: inherit; font-size: 16px; user-select: text; -webkit-user-select: text; }
     .lobby input:focus-visible, .lobby button:focus-visible { outline: 2px solid var(--p1); outline-offset: 2px; }
+    .invite-code { font-size: 32px; font-weight: 900; letter-spacing: .3em; text-align: center; padding: 10px; margin: 4px 0 14px; border-radius: 12px; background: #0a1423; border: 1px solid rgba(94,219,255,.35); color: var(--p1); text-shadow: 0 0 24px rgba(94,219,255,.45); user-select: all; }
     .lobby .btn-row { display: flex; gap: 10px; margin-top: 18px; }
     .lobby button { flex: 1; min-height: 44px; border: 0; border-radius: 10px; padding: 10px 14px; font: inherit; font-weight: 800; letter-spacing: .06em; cursor: pointer; color: #04121a; background: var(--p1); }
     .lobby button.alt { color: var(--ink); background: #16253a; border: 1px solid rgba(140, 200, 255, .22); }
@@ -45,7 +46,7 @@
 
     <header class="hud">
       <div class="player-card p1">
-        <div class="pc-name">PLAYER 1 <span class="tag">CYAN</span></div>
+        <div class="pc-name"><span id="pcName1">PLAYER 1</span> <span class="tag">CYAN</span></div>
         <div class="pc-keys">WASD · <b>SPACE</b> dash</div>
         <div class="pips" id="pips1"></div>
       </div>
@@ -54,7 +55,7 @@
         <div class="first-to">FIRST TO 5</div>
       </div>
       <div class="player-card p2">
-        <div class="pc-name"><span class="tag">PINK</span> PLAYER 2</div>
+        <div class="pc-name"><span class="tag">PINK</span> <span id="pcName2">PLAYER 2</span></div>
         <div class="pc-keys">WASD · <b>SPACE</b> dash</div>
         <div class="pips" id="pips2"></div>
       </div>
@@ -122,6 +123,8 @@
             <button id="landingMenuBtn" type="button" class="alt">Back to landing page</button>
           </div>
           <div id="inviteBox" class="hidden">
+            <label>ROOM CODE</label>
+            <div class="invite-code" id="inviteCode"></div>
             <label for="inviteLink">INVITE LINK — share it with your friend</label>
             <input id="inviteLink" type="text" readonly>
             <div class="btn-row">
@@ -170,7 +173,7 @@
       name: $("nameInput"), code: $("codeInput"), joinFields: $("joinFields"),
       hostMode: $("hostModeBtn"), joinMode: $("joinModeBtn"),
       create: $("createBtn"), join: $("joinBtn"), invite: $("inviteBox"),
-      link: $("inviteLink"), copy: $("copyBtn"), cancel: $("cancelBtn"),
+      inviteCode: $("inviteCode"), link: $("inviteLink"), copy: $("copyBtn"), cancel: $("cancelBtn"),
       leaveRow: $("lobbyLeaveRow"), leave: $("leaveBtn"),
       roomCode: $("roomCode"), hostName: $("hostName"), guestName: $("guestName"),
       hostReady: $("hostReady"), guestReady: $("guestReady"),
@@ -422,7 +425,8 @@
       slotRef = madeSlot;
       disconnectRoom = madeRoomOd;
       disconnectSlot = madeSlotOd;
-      ui.link.value = `${location.origin}${location.pathname}?room=${code}`;
+      ui.link.value = `${location.origin}${location.pathname.replace(/[^/]*$/, "")}#${code}`;
+      ui.inviteCode.textContent = code;
       ui.invite.classList.remove("hidden");
       ui.leaveRow.hidden = false;
       showError(`Room ${code} created. Send the link to your friend.`);
@@ -498,7 +502,7 @@
 
     try {
       const params = new URLSearchParams(location.search);
-      const invited = (params.get("room") || "").toUpperCase();
+      const invited = (params.get("room") || location.hash.slice(1) || "").toUpperCase();
       const requestedMode = params.get("mode");
       const requestedName = params.get("name") || "";
       const notice = params.get("msg");

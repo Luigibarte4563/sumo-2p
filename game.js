@@ -42,12 +42,14 @@
     roundElapsed: 0,
     countT: 0,
     countNum: 4,
+    resumeCount: false,
     endT: 0,
     banner: null,
     shake: 0,
     muted: false,
     doubleOut: false,
     online: null,
+    names: null,
     fallen: -1,
   };
 
@@ -60,6 +62,7 @@
     pauseNote: document.getElementById('pauseNote'),
     round: document.getElementById('roundLabel'),
     pips: [document.getElementById('pips1'), document.getElementById('pips2')],
+    pcNames: [document.getElementById('pcName1'), document.getElementById('pcName2')],
     endTitle: document.getElementById('endTitle'),
     endScores: [document.getElementById('endScore1'), document.getElementById('endScore2')],
     mute: document.getElementById('muteBtn'),
@@ -204,7 +207,7 @@
   // Online: local player is simulated; the opponent is interpolated from database snapshots.
   const remoteSnap = { prev: null, next: null };
   let lastRemoteDashEffect = 0, lastRemoteTrailAt = 0, orientationButton = null, mobileSoundButton = null;
-  let lastStateWrite = 0, lastMatchWrite = 0, endLeaveQueued = false, leaveTimer = 0;
+  let lastStateWrite = 0, lastMatchWrite = 0;
   const isMine = (i) => !state.online || i === state.online.myIndex;
   // positions are sent relative to the arena centre so screens of different sizes agree
   const toNet = (v) => Math.round((v / R0) * 300);
@@ -331,6 +334,7 @@
     state.mode = 'countdown';
     state.countT = 2.25;
     state.countNum = 4;
+    state.resumeCount = false;
     state.roundElapsed = 0;
     state.endT = 0;
     state.banner = null;
@@ -382,12 +386,15 @@
       }
       if (state.countT <= 0) {
         state.mode = 'playing';
-        state.roundElapsed = 0;
-        state.banner = {
-          text: 'PUSH!', sub: 'ROUND ' + state.round,
-          color: '#ffffff', t: 0, dur: 0.85,
-        };
-        Sound.push();
+        if (state.resumeCount) state.resumeCount = false;
+        else {
+          state.roundElapsed = 0;
+          state.banner = {
+            text: 'PUSH!', sub: 'ROUND ' + state.round,
+            color: '#ffffff', t: 0, dur: 0.85,
+          };
+          Sound.push();
+        }
       }
     } else if (state.mode === 'playing') {
       state.roundElapsed += dt;
@@ -587,6 +594,7 @@
     if (fallen.length === 2) {
       state.fallen = -2;
       state.doubleOut = true;
+      state.winner = -1;
       state.banner = {
         text: 'DOUBLE OUT', sub: 'NO POINT — REPLAY',
         color: '#ffd166', t: 0, dur: 1.7,
@@ -596,8 +604,9 @@
       state.fallen = fallen[0].i;
       state.doubleOut = false;
       state.scores[w] += 1;
+      state.winner = w;
       state.banner = {
-        text: CFG[w].label + ' SCORES', sub: 'ROUND ' + state.round,
+        text: (state.names?.[w] || CFG[w].name) + ' SCORES', sub: 'ROUND ' + state.round,
         color: CFG[w].color, t: 0, dur: 1.7,
       };
       spawnBurst(players[w].x, players[w].y, players[w].cfg.color, 18, 180, 2.5);
@@ -626,9 +635,10 @@
     state.mode = 'roundEnd';
     state.endT = 2.15;
     state.scores[winner] += 1;
+    state.winner = winner;
     state.banner = {
       text: 'TIME UP',
-      sub: CFG[winner].label + ' TAKES THE ROUND',
+      sub: (state.names?.[winner] || CFG[winner].name) + ' TAKES THE ROUND',
       color: CFG[winner].color, t: 0, dur: 1.7,
     };
     state.shake = Math.min(20, state.shake + 8);
@@ -1089,7 +1099,7 @@
 
   function showEnd(w) {
     const cfg = CFG[w];
-    el.endTitle.textContent = cfg.label + ' WINS';
+    el.endTitle.textContent = (state.names?.[w] || cfg.label) + ' WINS';
     el.endTitle.style.color = cfg.color;
     el.endTitle.style.textShadow = `0 0 50px ${rgba(cfg.color, 0.55)}`;
     el.endScores[0].textContent = state.scores[0];
@@ -1101,14 +1111,16 @@
     if (state.online) {
       el.againBtn.textContent = "BACK TO LOBBY";
       window.dispatchEvent(new CustomEvent("sumo:finished"));
-      if (!endLeaveQueued) {
-        endLeaveQueued = true;
-        leaveTimer = setTimeout(() => {
-          leaveTimer = 0;
-          window.sumoLeave?.("Match over.");
-        }, 2500);
-      }
     }
+  }
+
+  // 3-2-1 before play continues, so neither player is caught mid-motion
+  function resumeCountdown() {
+    state.resumeCount = true;
+    state.mode = 'countdown';
+    state.countT = 2.25;
+    state.countNum = 4;
+    hide(el.pause);
   }
 
   function togglePause() {
@@ -1123,8 +1135,7 @@
       state.mode = 'paused';
       show(el.pause);
     } else if (state.mode === 'paused') {
-      state.mode = state.pausedFrom || 'playing';
-      hide(el.pause);
+      resumeCountdown();
     }
   }
 
@@ -1307,8 +1318,8 @@
         state.banner = m.n === 'D'
           ? { text: 'DOUBLE OUT', sub: 'NO POINT — REPLAY', color: '#ffd166', t: 0, dur: 1.7 }
           : m.n === 'T'
-            ? { text: 'TIME UP', sub: w.label + ' TAKES THE ROUND', color: w.color, t: 0, dur: 1.7 }
-            : { text: w.label + ' SCORES', sub: 'ROUND ' + m.r, color: w.color, t: 0, dur: 1.7 };
+            ? { text: 'TIME UP', sub: (state.names?.[m.w] || w.name) + ' TAKES THE ROUND', color: w.color, t: 0, dur: 1.7 }
+            : { text: (state.names?.[m.w] || w.name) + ' SCORES', sub: 'ROUND ' + m.r, color: w.color, t: 0, dur: 1.7 };
         if (m.w >= 0 && m.n !== 'D') {
           const winner = players[m.w];
           spawnBurst(winner.x, winner.y, winner.cfg.color, 18, 180 * (R0 / 300), 2.5);
@@ -1375,14 +1386,15 @@
 
   window.addEventListener('sumo:start', (e) => {
     const d = e.detail;
-    clearTimeout(leaveTimer);
-    leaveTimer = 0;
     state.online = { ...d, myIndex: d.role === 'host' ? 0 : 1 };
+    const names = d.role === 'host' ? [d.me?.name, d.opponent?.name] : [d.opponent?.name, d.me?.name];
+    state.names = names;
+    el.pcNames[0].textContent = names[0] || 'PLAYER 1';
+    el.pcNames[1].textContent = names[1] || 'PLAYER 2';
     remoteSnap.prev = remoteSnap.next = null;
     lastRemoteDashEffect = 0;
     lastRemoteTrailAt = 0;
     lastStateWrite = lastMatchWrite = 0;
-    endLeaveQueued = false;
     hide(el.start); hide(el.end); hide(el.pause);
     startMatch();
   });
@@ -1401,9 +1413,8 @@
         : `Player ${pause.by === 'host' ? '1' : '2'} paused the match. Press P to resume for both players.`;
       show(el.pause);
     } else if (!pause && state.mode === 'paused') {
-      state.mode = state.pausedFrom || 'playing';
+      resumeCountdown();
       if (el.pauseNote) el.pauseNote.innerHTML = 'Press <kbd>P</kbd> to resume.';
-      hide(el.pause);
     }
   });
 
@@ -1426,8 +1437,6 @@
   });
 
   window.addEventListener('sumo:stop', () => {
-    clearTimeout(leaveTimer);
-    leaveTimer = 0;
     state.online = null;
     state.mode = 'lobby';
     hide(el.start); hide(el.end); hide(el.pause);
