@@ -4,9 +4,9 @@ A neon browser sumo brawler for **2–10 players online**, plus a local two-play
 
 ## Play locally
 
-Choose **Local 2-player** on the landing page. Player 1 moves with **WASD** and dashes with **Space**; Player 2 moves with the **arrow keys** and dashes with **Enter**. Hold still to brace. Local mode supports free-for-all or a 1v1 team match and 1–10 rounds. No Firebase connection is needed.
+Choose **Local 2-player** on the landing page. Player 1 moves with **WASD** and dashes with **Space**; Player 2 moves with the **arrow keys** and dashes with **Enter**. Holding still braces, which softens a hit but does not make a player immovable — dashes still shove hard. Local mode supports free-for-all or a 1v1 team match and 1-10 rounds. No Firebase connection is needed.
 
-On touch devices the online match shows an on-screen joystick, **Dash**, and a top-right **Pause** button for the local player. The pause menu includes sound and, on touch devices, an orientation control. Each online player should join from their own device; the joystick only controls slot 0 in local two-player mode.
+On touch devices the online match shows an on-screen joystick, **Dash**, a top-right **Pause** button, and a live **Ping** badge for the local player. The pause menu includes sound and, on touch devices, an orientation control. When you are knocked out in a 3+ player match, your touch controls dim and stop responding while your sumo fades from the ring. Each online player should join from their own device; the joystick only controls slot 0 in local two-player mode.
 
 ## Set up Firebase (once)
 
@@ -32,7 +32,7 @@ Run `npm run build`. Deploy the generated `dist/` folder to Firebase Hosting, Ne
 
 Host settings can only be changed while the room is **waiting**. Guests see a read-only summary such as `Team match · Players 3/6 · 5 rounds`. At most **5 rooms** can run at once; a full lobby shows “All 5 rooms are in use.”
 
-Online, move with **WASD**; hold still to brace; **Space** dashes. **P** or **Escape** pauses or resumes the match for everyone, and **M** mutes locally. Touch devices get a top-right **Pause** button instead of relying on a keyboard; the pause menu also holds **Sound** and **Orientation** controls.
+Online, move with **WASD**; hold still to brace; **Space** dashes. **P** or **Escape** pauses or resumes the match for everyone, and **M** mutes locally. Only the host can pause or resume an online match; guests see the host's pause screen and wait for the host. Touch devices get a top-right **Pause** button instead of relying on a keyboard; the pause menu also holds **Sound** and **Orientation** controls. The ping badge beside the pause button shows the round-trip time to the room.
 
 ## Modes
 
@@ -49,7 +49,7 @@ rooms/{code}/status        "waiting" | "playing"
 rooms/{code}/players/{uid} { name, ready, color, host, team } // team is "a", "b", or null
 rooms/{code}/state/{uid}   { x, y, vx, vy, a, d, b, e }       // own player, ~20 Hz
 rooms/{code}/state/match   { m, r, scores, teamScores, k, f, w, n } // host-only, ~10 Hz
-rooms/{code}/state/pause   { by, at }
+rooms/{code}/state/pause   { by, at }                            // host-only
 slots/{0..4}               { uid, code }                      // max 5 active rooms
 ```
 
@@ -69,7 +69,8 @@ Each client simulates only its local player; remote players are interpolated fro
 - `sumo:match` — the host's latest match snapshot (used by guests).
 - `sumo:state` — the latest map of player uid → state snapshot for remotes.
 - `sumo:roster` — the updated player list when someone joins or leaves during a match.
-- `sumo:pause` — the current pause record, or `null` when resumed.
+- `sumo:pause` — the current pause record, or `null` when resumed. Only the host writes this; guests can only display it.
+- `sumo:ping` — the latest round-trip time in milliseconds, or `null` if the measurement failed.
 - `sumo:finished` — the match ended; suppresses leave-cleanup noise.
 - `sumo:stop` — return the canvas to the lobby.
 - `sumo:opponent-left` — a player slot or the room disappeared.

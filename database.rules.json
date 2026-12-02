@@ -46,8 +46,8 @@
             ".validate": "!newData.exists() || (newData.hasChildren(['m', 'r', 'scores', 'teamScores', 'k', 'f', 'w', 'n']) && newData.child('m').isString() && (newData.child('m').val() == 'countdown' || newData.child('m').val() == 'playing' || newData.child('m').val() == 'roundEnd' || newData.child('m').val() == 'matchEnd') && newData.child('r').isNumber() && newData.child('r').val() >= 1 && newData.child('r').val() <= 11 && newData.child('scores').val() != null && newData.child('scores').numChildren() <= 10 && newData.child('teamScores').hasChildren(['a', 'b']) && newData.child('teamScores/a').isNumber() && newData.child('teamScores/a').val() >= 0 && newData.child('teamScores/b').isNumber() && newData.child('teamScores/b').val() >= 0 && newData.child('k').isNumber() && newData.child('k').val() >= 0 && newData.child('k').val() <= 1 && newData.child('f').isNumber() && newData.child('f').val() >= 0 && newData.child('f').val() <= 1023 && newData.child('w').isString() && newData.child('w').val().length <= 128 && newData.child('n').isString() && newData.child('n').val().length <= 2)"
           },
           "pause": {
-            ".write": "auth != null && $code.length == 5 && root.child('rooms/' + $code + '/players/' + auth.uid).exists()",
-            ".validate": "!newData.exists() || (newData.hasChildren(['by', 'at']) && newData.child('by').isString() && newData.child('at').isNumber())"
+            ".write": "auth != null && $code.length == 5 && root.child('rooms/' + $code + '/players/' + auth.uid + '/host').val() == true",
+            ".validate": "!newData.exists() || (newData.hasChildren(['by', 'at']) && newData.child('by').isString() && newData.child('by').val() == 'host' && newData.child('at').isNumber())"
           }
         }
       }

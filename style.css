@@ -368,10 +368,7 @@ canvas { display: block; width: 100%; height: 100%; }
 
 .pause-fab {
   display: none;
-  position: fixed;
-  top: 14px;
-  right: 14px;
-  z-index: 9;
+  pointer-events: auto;
   padding: 9px 15px;
   font: inherit;
   font-size: 10px;
@@ -388,7 +385,39 @@ canvas { display: block; width: 100%; height: 100%; }
 
 .pause-fab:active { transform: scale(.95); }
 
-.menu-open .pause-fab { opacity: 0; pointer-events: none; }
+.game-top-actions {
+  position: fixed;
+  top: 14px;
+  right: 14px;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  transition: opacity .25s ease;
+}
+
+.ping-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 7px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(140, 200, 255, .16);
+  background: rgba(7, 22, 39, .72);
+  color: #8fb0cf;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .1em;
+  white-space: nowrap;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.ping-badge.is-good { color: #7cf29b; }
+.ping-badge.is-mid { color: #ffd166; }
+.ping-badge.is-bad { color: #ff5d8f; }
+
+.menu-open .game-top-actions { opacity: 0; pointer-events: none; }
 
 .pause-settings {
   display: grid;
@@ -416,6 +445,8 @@ canvas { display: block; width: 100%; height: 100%; }
 .touch-controls { display: none; }
 @media (pointer: coarse), (max-width: 900px) {
   .touch-controls { position: fixed; z-index: 30; inset: auto 0 18px; display: flex; align-items: end; justify-content: space-between; padding: 0 18px; pointer-events: none; user-select: none; -webkit-user-select: none; }
+  .touch-controls.is-out { opacity: .26; filter: grayscale(1); pointer-events: none; }
+  .touch-controls.is-out .touch-joystick, .touch-controls.is-out .touch-actions { pointer-events: none; }
   .touch-joystick { width: 140px; height: 140px; pointer-events: auto; touch-action: none; }
   .joystick-base { position: relative; width: 100%; height: 100%; border-radius: 50%; border: 1px solid rgba(196,239,255,.32); background: radial-gradient(circle at 35% 35%, rgba(94,219,255,.18), rgba(7,22,39,.78) 65%); box-shadow: 0 8px 20px rgba(0,0,0,.25), inset 0 0 0 2px rgba(255,255,255,.04); }
   .joystick-base::after { content: ""; position: absolute; inset: 24%; border-radius: 50%; border: 1px solid rgba(196,239,255,.12); }

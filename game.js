@@ -89,6 +89,7 @@
     pauseMobile: document.getElementById('pauseMobileBtn'),
     pauseSound: document.getElementById('pauseSoundBtn'),
     pauseOrientation: document.getElementById('pauseOrientationBtn'),
+    ping: document.getElementById('pingBadge'),
     startBtn: document.getElementById('startBtn'),
     againBtn: document.getElementById('againBtn'),
     rematchBtn: document.getElementById('rematchBtn'),
@@ -225,7 +226,7 @@
       local: !!local,
       x: 0, y: 0, vx: 0, vy: 0, r: 24,
       aim: 0, dashT: 0, dashCd: 0, dashQueued: false, effectId: 0,
-      bracing: true, falling: false, fallT: 0, trailT: 0,
+      bracing: true, falling: false, fallT: 0, trailT: 0, knockT: 0, hitCd: 0,
       eliminated: false, survived: 0,
       snap: { prev: null, next: null },
       lastDashEffect: 0, lastTrailAt: 0,
@@ -290,6 +291,8 @@
     p.vx = 0; p.vy = 0;
     p.dashT = 0; p.dashCd = 0; p.dashQueued = false; p.effectId = 0;
     p.bracing = true; p.falling = false; p.fallT = 0; p.trailT = 0;
+    p.knockT = 0;
+    p.hitCd = 0;
     p.eliminated = false;
   }
 
@@ -370,6 +373,8 @@
 
   const keys = new Set();
   const touchInput = { x: 0, y: 0 };
+  let touchControls = null;
+  let controlsOut = false;
   const KEYS_P1 = { up: 'KeyW', left: 'KeyA', down: 'KeyS', right: 'KeyD' };
   const KEYS_P2 = { up: 'ArrowUp', left: 'ArrowLeft', down: 'ArrowDown', right: 'ArrowRight' };
   const BLOCK = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Enter', 'ShiftRight']);
@@ -440,6 +445,29 @@
   const show = (n) => n?.classList.remove('hidden');
   const hide = (n) => n?.classList.add('hidden');
   const authority = () => !state.online || !!state.online.isHost;
+  const canPause = () => !state.online || !!state.online.isHost;
+
+  function updatePauseControl() {
+    const allowed = canPause();
+    el.pauseMobile?.classList.toggle('hidden', !allowed);
+    el.resumeBtn?.classList.toggle('hidden', !allowed);
+  }
+
+  function updatePing(ms) {
+    if (!el.ping) return;
+    if (!state.online) {
+      el.ping.classList.add('hidden');
+      return;
+    }
+    el.ping.classList.remove('hidden');
+    el.ping.classList.remove('is-good', 'is-mid', 'is-bad');
+    if (!Number.isFinite(ms) || ms <= 0) {
+      el.ping.textContent = 'PING --';
+      return;
+    }
+    el.ping.textContent = `PING ${Math.round(ms)} ms`;
+    el.ping.classList.add(ms < 90 ? 'is-good' : ms < 180 ? 'is-mid' : 'is-bad');
+  }
 
   function startConfigured(detail) {
     Sound.init();
@@ -470,6 +498,8 @@
     hide(el.start);
     hide(el.end);
     hide(el.pause);
+    updatePauseControl();
+    updatePing(null);
     if (el.rematchBtn) { el.rematchBtn.disabled = false; el.rematchBtn.textContent = 'REMATCH'; }
     if (el.rematchNote) el.rematchNote.textContent = '';
     el.game.classList.remove('menu-open');
@@ -618,13 +648,15 @@
   function physics(dt) {
     const scale = R0 / 300;
     const ACCEL = 2400 * scale;
-    const DASH_V = 950 * scale;
+    const DASH_V = 880 * scale;
     const DASH_T = 0.16;
     const DASH_CD = 1.05;
 
     for (const p of state.players) {
       if (p.falling || p.eliminated || !p.local) continue;
       p.dashCd = Math.max(0, p.dashCd - dt);
+      p.knockT = Math.max(0, p.knockT - dt);
+      p.hitCd = Math.max(0, p.hitCd - dt);
 
       if (p.dashQueued) {
         p.dashQueued = false;
@@ -650,7 +682,7 @@
 
       if (p.dashT > 0) {
         p.dashT = Math.max(0, p.dashT - dt);
-        const f = Math.exp(-1.2 * dt);
+        const f = Math.exp(-1.6 * dt);
         p.vx *= f;
         p.vy *= f;
         p.trailT += dt;
@@ -670,11 +702,12 @@
       } else {
         const inp = inputOf(p);
         const moving = inp.x !== 0 || inp.y !== 0;
-        p.bracing = !moving;
+        p.bracing = !moving && p.knockT <= 0;
         if (moving) p.aim = Math.atan2(inp.y, inp.x);
         p.vx += inp.x * ACCEL * dt;
         p.vy += inp.y * ACCEL * dt;
-        const drag = moving ? 6.5 : 13;
+        // A knock briefly removes the brace's extra drag so a hit actually carries.
+        const drag = p.knockT > 0 ? (moving ? 2.4 : 2.0) : moving ? 6.5 : 9;
         const f = Math.exp(-drag * dt);
         p.vx *= f;
         p.vy *= f;
@@ -713,8 +746,8 @@
     const ny = dy / nd;
     const overlap = min - nd;
 
-    const mA = a.bracing ? 2.8 : a.dashT > 0 ? 2.1 : 1;
-    const mB = b.bracing ? 2.8 : b.dashT > 0 ? 2.1 : 1;
+    const mA = a.dashT > 0 ? 3 : a.bracing ? 1.5 : 1;
+    const mB = b.dashT > 0 ? 3 : b.bracing ? 1.5 : 1;
     const imA = 1 / mA;
     const imB = 1 / mB;
     const tot = imA + imB;
@@ -727,15 +760,60 @@
     b.y += ny * overlap * wB;
 
     const vn = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
-    if (vn <= 0) return;
+    if (vn <= 0 || a.hitCd > 0 || b.hitCd > 0) return;
 
-    const e = 1.08;
-    const j = (-(1 + e) * vn) / tot;
-    if (localA) { a.vx += j * imA * nx; a.vy += j * imA * ny; }
-    if (localB) { b.vx -= j * imB * nx; b.vy -= j * imB * ny; }
+    const scale = R0 / 300;
+    const va = a.vx * nx + a.vy * ny;
+    const vb = b.vx * nx + b.vy * ny;
+    // A dash snapshot can be missed over the network, so also infer an
+    // attacker from a high closing speed along the collision normal.
+    const aAtt = a.dashT > 0 || va > 650 * scale;
+    const bAtt = b.dashT > 0 || -vb > 650 * scale;
+    const dashHit = aAtt || bAtt || vn > 700 * scale;
+
+    // Asymmetric response: the player driving the hit keeps most of its
+    // forward speed and only recoils slightly (~10%), while the player it
+    // hits carries the shove (~30%). Standing still is not a shield.
+    let aWant, bWant, aTarget = false, bTarget = false;
+    if (aAtt && !bAtt) {
+      aWant = -0.10 * vn;
+      bWant = 0.34 * vn;
+      bTarget = true;
+    } else if (bAtt && !aAtt) {
+      aWant = -0.34 * vn;
+      bWant = 0.10 * vn;
+      aTarget = true;
+    } else if (aAtt && bAtt) {
+      aWant = -0.22 * vn;
+      bWant = 0.22 * vn;
+      aTarget = bTarget = true;
+    } else if (va > 0 && vb < 0) {
+      aWant = -0.20 * vn;
+      bWant = 0.20 * vn;
+    } else if (va >= -vb) {
+      aWant = 0.30 * vn;
+      bWant = 0.55 * vn;
+      bTarget = true;
+    } else {
+      aWant = -0.55 * vn;
+      bWant = -0.30 * vn;
+      aTarget = true;
+    }
+
+    if (localA) {
+      a.vx += nx * (aWant - va);
+      a.vy += ny * (aWant - va);
+      a.hitCd = 0.16;
+      if (aTarget) a.knockT = Math.max(a.knockT, dashHit ? 0.6 : 0.45);
+    }
+    if (localB) {
+      b.vx += nx * (bWant - vb);
+      b.vy += ny * (bWant - vb);
+      b.hitCd = 0.16;
+      if (bTarget) b.knockT = Math.max(b.knockT, dashHit ? 0.6 : 0.45);
+    }
 
     const strength = clamp(vn / 900, 0.2, 1.4);
-    const scale = R0 / 300;
     state.shake = Math.min(18, state.shake + 2 + 8 * strength);
     Sound.bump(Math.min(1, strength));
 
@@ -963,7 +1041,6 @@
     for (const p of state.players) {
       if (!p.local) continue;
       if (p.falling) {
-        p.fallT += dt;
         p.x += p.vx * dt;
         p.y += p.vy * dt;
         const f = Math.exp(-1.4 * dt);
@@ -1636,6 +1713,15 @@
 
   function togglePause() {
     if (state.online) {
+      if (!state.online.isHost) {
+        if (state.mode === 'playing' || state.mode === 'countdown') {
+          state.banner = {
+            text: 'HOST CONTROLS PAUSE', sub: 'Only the host can pause the game',
+            color: '#ffd166', t: 0, dur: 1.2,
+          };
+        }
+        return;
+      }
       if (state.mode === 'playing' || state.mode === 'countdown') window.sumoNet?.setPause?.(true);
       else if (state.mode === 'paused') window.sumoNet?.setPause?.(false);
       return;
@@ -1689,6 +1775,7 @@
         <button class="dash" data-code="Space" aria-label="Dash">DASH</button>
       </div>`;
     el.game.appendChild(controls);
+    touchControls = controls;
 
     const joystick = controls.querySelector('.touch-joystick');
     const knob = controls.querySelector('.joystick-knob');
@@ -1701,6 +1788,7 @@
       touchInput.y = 0;
       setKnob(0, 0);
     };
+    controls.resetJoystick = resetJoystick;
     const updateJoystick = (event) => {
       const rect = joystick.getBoundingClientRect();
       const jx = rect.left + rect.width / 2;
@@ -1740,6 +1828,20 @@
       button.addEventListener('pointerup', release);
       button.addEventListener('pointercancel', release);
       button.addEventListener('lostpointercapture', release);
+    }
+  }
+
+  function refreshLocalControlState() {
+    const me = state.players.find((p) => p.local);
+    const out = !!me && me.eliminated && state.players.length > 2;
+    if (out === controlsOut) return;
+    controlsOut = out;
+    touchControls?.classList.toggle('is-out', out);
+    if (out) {
+      keys.clear();
+      touchInput.x = 0;
+      touchInput.y = 0;
+      touchControls?.resetJoystick?.();
     }
   }
 
@@ -1805,12 +1907,12 @@
   window.addEventListener('blur', () => {
     keys.clear();
     resetTouchJoystick();
-    if (state.mode === 'playing' || state.mode === 'countdown') togglePause();
+    if (canPause() && (state.mode === 'playing' || state.mode === 'countdown')) togglePause();
   });
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) resetTouchJoystick();
-    if (document.hidden && (state.mode === 'playing' || state.mode === 'countdown')) togglePause();
+    if (document.hidden && canPause() && (state.mode === 'playing' || state.mode === 'countdown')) togglePause();
   });
 
   el.startBtn?.addEventListener('click', (e) => { e.currentTarget.blur(); if (!state.online) startLocal(); });
@@ -1847,6 +1949,7 @@
   window.addEventListener('sumo:match', (e) => applyMatch(e.detail));
   window.addEventListener('sumo:state', (e) => applyState(e.detail));
   window.addEventListener('sumo:roster', (e) => applyRoster(e.detail?.players));
+  window.addEventListener('sumo:ping', (e) => updatePing(Number(e.detail?.ms)));
 
   window.addEventListener('sumo:pause', (e) => {
     if (!state.online) return;
@@ -1854,11 +1957,14 @@
     if (pause && (state.mode === 'playing' || state.mode === 'countdown')) {
       state.pausedFrom = state.mode;
       state.mode = 'paused';
-      const pausedByMe = pause.by === state.online.role;
+      const pausedByMe = !!state.online.isHost && pause.by === 'host';
       if (el.pauseNote) el.pauseNote.textContent = pausedByMe
         ? 'You paused the match. Press P to resume for everyone.'
-        : `${pause.by === 'host' ? 'The host' : 'A player'} paused the match. Press P to resume for everyone.`;
+        : state.online.isHost
+          ? 'The match is paused. Press P to resume for everyone.'
+          : 'The host paused the match. Waiting for the host to resume.';
       show(el.pause);
+      updatePauseControl();
     } else if (!pause && state.mode === 'paused') {
       resumeCountdown();
       if (el.pauseNote) el.pauseNote.innerHTML = 'Press <kbd>P</kbd> to resume.';
@@ -1877,6 +1983,8 @@
     hide(el.start);
     hide(el.end);
     hide(el.pause);
+    updatePauseControl();
+    updatePing(null);
     if (el.rematchBtn) el.rematchBtn.disabled = false;
     if (el.rematchNote) el.rematchNote.textContent = '';
     el.game.classList.add('menu-open');
@@ -1897,10 +2005,21 @@
     lastTime = now;
     if (state.mode !== 'paused') {
       state.time += dt;
-      for (const p of state.players) if (p.falling && !p.local) p.fallT += dt;
+      for (const p of state.players) {
+        if (!p.falling) continue;
+        p.fallT += dt;
+        if (p.local && state.mode === 'playing') {
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          const f = Math.exp(-1.4 * dt);
+          p.vx *= f;
+          p.vy *= f;
+        }
+      }
       if (state.online) interpRemotes();
       update(dt);
     }
+    refreshLocalControlState();
 
     if (state.online && state.mode !== 'paused' && window.sumoNet) {
       const count = Math.max(1, state.players.length);

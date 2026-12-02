@@ -42,6 +42,7 @@ let disconnectPlayer = null, disconnectState = null;
 let leaving = false, starting = false, inGame = false, myReady = false;
 let signedIn = false, finished = false, selectedMode = "host";
 let roomSettings = { ...DEFAULT_SETTINGS }, playersData = null, statusData = null;
+let pingTimer = null, pingBusy = false, idTokenCache = "", idTokenAt = 0;
 
 const showError = (text = "") => { ui.error.textContent = text; };
 const validName = (n) => /^[A-Za-z0-9 _-]{1,16}$/.test(n);
@@ -133,6 +134,7 @@ function enableButtons(force = false, keepError = false) {
 }
 
 function showMenu(message) {
+  stopPing();
   if (inGame) window.dispatchEvent(new CustomEvent("sumo:stop"));
   inGame = false;
   for (const un of unsubs) un();
@@ -260,6 +262,43 @@ function watchRoom() {
   }));
 }
 
+function stopPing() {
+  if (pingTimer) {
+    clearInterval(pingTimer);
+    pingTimer = null;
+  }
+  pingBusy = false;
+}
+
+async function measurePing() {
+  if (!inGame || !user || pingBusy) return;
+  pingBusy = true;
+  try {
+    if (!idTokenCache || Date.now() - idTokenAt > 4 * 60 * 1000) {
+      idTokenCache = await user.getIdToken();
+      idTokenAt = Date.now();
+    }
+    const base = String(firebaseConfig.databaseURL || "").replace(/\/$/, "");
+    const url = `${base}/rooms/${code}/status.json?auth=${encodeURIComponent(idTokenCache)}&t=${Date.now()}`;
+    const started = performance.now();
+    const res = await fetch(url, { cache: "no-store" });
+    if (!res.ok) throw new Error("Ping failed");
+    await res.text();
+    const ms = performance.now() - started;
+    if (inGame) window.dispatchEvent(new CustomEvent("sumo:ping", { detail: { ms } }));
+  } catch {
+    if (inGame) window.dispatchEvent(new CustomEvent("sumo:ping", { detail: { ms: null } }));
+  } finally {
+    pingBusy = false;
+  }
+}
+
+function startPing() {
+  stopPing();
+  measurePing();
+  pingTimer = setInterval(measurePing, 5000);
+}
+
 function beginGame() {
   if (inGame || !playersData || !statusData) return;
   const list = entries();
@@ -269,6 +308,7 @@ function beginGame() {
   inGame = true;
   starting = false;
   const statePath = `rooms/${code}/state`;
+  startPing();
 
   unsubs.push(onValue(ref(db, `${statePath}/match`), (snap) => {
     if (!inGame || !snap.exists()) return;

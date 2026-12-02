@@ -72,7 +72,10 @@
 
     <div class="hintbar"><kbd>P</kbd> pause <span>·</span> hold still to <b>brace</b></div>
     <button class="mute" id="muteBtn" type="button" aria-label="Toggle sound">SOUND ON</button>
-    <button class="pause-fab" id="pauseMobileBtn" type="button" aria-label="Pause game">PAUSE</button>
+    <div class="game-top-actions">
+      <span class="ping-badge hidden" id="pingBadge" aria-live="polite">PING --</span>
+      <button class="pause-fab" id="pauseMobileBtn" type="button" aria-label="Pause game">PAUSE</button>
+    </div>
 
     <div class="overlay hidden" id="startScreen">
       <div class="panel small"><div class="eyebrow">ONLINE MATCH</div><h2>GET READY</h2></div>
