@@ -271,15 +271,32 @@ function beginGame() {
   inGame = true;
   starting = false;
   const statePath = `rooms/${code}/state`;
+  const playerStateUnsubs = new Map();
+  const syncPlayerStateListeners = (playerList) => {
+    const next = new Set((playerList || []).map((p) => p.uid).filter((uid) => uid && uid !== user.uid));
+    for (const [uid, un] of playerStateUnsubs) {
+      if (next.has(uid)) continue;
+      un();
+      playerStateUnsubs.delete(uid);
+    }
+    for (const uid of next) {
+      if (playerStateUnsubs.has(uid)) continue;
+      playerStateUnsubs.set(uid, onValue(ref(db, `${statePath}/${uid}`), (snap) => {
+        if (inGame) window.dispatchEvent(new CustomEvent("sumo:state", { detail: { [uid]: snap.val() } }));
+      }));
+    }
+  };
+  const onRoster = (event) => syncPlayerStateListeners(event.detail?.players || []);
+  window.addEventListener("sumo:roster", onRoster);
+  unsubs.push(() => window.removeEventListener("sumo:roster", onRoster));
+  unsubs.push(() => { for (const un of playerStateUnsubs.values()) un(); playerStateUnsubs.clear(); });
+  syncPlayerStateListeners(list);
 
   unsubs.push(onValue(ref(db, `${statePath}/match`), (snap) => {
     if (!inGame || !snap.exists()) return;
     const match = snap.val();
     if (match && match.m === "countdown") finished = false;
     window.dispatchEvent(new CustomEvent("sumo:match", { detail: match }));
-  }));
-  unsubs.push(onValue(ref(db, statePath), (snap) => {
-    if (inGame) window.dispatchEvent(new CustomEvent("sumo:state", { detail: snap.val() || {} }));
   }));
   unsubs.push(onValue(ref(db, `${statePath}/pause`), (snap) => {
     if (inGame) window.dispatchEvent(new CustomEvent("sumo:pause", { detail: snap.val() }));

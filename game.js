@@ -1540,7 +1540,9 @@
   function interpRemotes() {
     if (!state.online) return;
     const now = performance.now();
-    const t = now - 60;
+    const count = Math.max(1, state.players.length);
+    const stateEvery = count <= 4 ? 33 : count <= 7 ? 50 : 66;
+    const t = now - clamp(stateEvery * 1.25, 45, 90);
     for (const p of state.players) {
       if (p.local || p.falling || p.eliminated) continue;
       const s = p.snap.next;
@@ -1979,7 +1981,7 @@
 
     if (state.online && state.mode !== 'paused' && window.sumoNet) {
       const count = Math.max(1, state.players.length);
-      const stateEvery = count <= 4 ? 50 : count <= 7 ? 66 : 100;
+      const stateEvery = count <= 4 ? 33 : count <= 7 ? 50 : 66;
       const matchEvery = count <= 7 ? 100 : 150;
       const live = state.mode === 'countdown' || state.mode === 'playing' || state.mode === 'roundEnd' || state.mode === 'matchEnd';
       const me = state.players.find((p) => p.local);

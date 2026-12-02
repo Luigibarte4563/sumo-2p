@@ -55,11 +55,11 @@ slots/{0..4}               { uid, code }                      // max 5 active ro
 
 `players/{uid}` is written by that player; the host may also write another player's node only while the room is waiting (for team changes). `state/{uid}` is written only by that player. `state/match` is written only by the host.
 
-Positions and velocities are normalized to a fixed 300-unit ring, so different screen sizes work. Numbers are rounded before writing. Each client writes only its own state at roughly 20 Hz; the host writes match state at roughly 10 Hz. Write rates drop as the room grows. No match history is stored.
+Positions and velocities are normalized to a fixed 300-unit ring, so different screen sizes work. Numbers are rounded before writing. Each client writes only its own state at roughly 30 Hz in small rooms, down to ~15 Hz as rooms grow; the host writes match state at roughly 10 Hz (slower in large rooms). No match history is stored.
 
 `state/match` fields: `m` phase (`countdown`, `playing`, `roundEnd`, `matchEnd`), `r` round, `scores` a uid-to-score map, `teamScores` `{ a, b }`, `k` arena shrink 0–1, `f` fallen-player bitmask over fixed slots (`0–1023`), `w` winning uid or `"a"`/`"b"`, and `n` a short banner code.
 
-Each client simulates only its local player; remote players are interpolated from per-player snapshots. The host arbitrates falls, round results, and match state. Fixed slots are assigned when the match starts and are preserved when players leave.
+Each client simulates only its local player; remote players are interpolated from per-player snapshots. The host arbitrates falls, round results, and match state. Fixed slots are assigned when the match starts and are preserved when players leave. Online clients subscribe to remote player state nodes individually to avoid reparsing the whole state on every write.
 
 ## Events for the game
 
