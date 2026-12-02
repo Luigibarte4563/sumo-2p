@@ -271,7 +271,10 @@ function beginGame() {
   const statePath = `rooms/${code}/state`;
 
   unsubs.push(onValue(ref(db, `${statePath}/match`), (snap) => {
-    if (inGame && snap.exists()) window.dispatchEvent(new CustomEvent("sumo:match", { detail: snap.val() }));
+    if (!inGame || !snap.exists()) return;
+    const match = snap.val();
+    if (match && match.m === "countdown") finished = false;
+    window.dispatchEvent(new CustomEvent("sumo:match", { detail: match }));
   }));
   unsubs.push(onValue(ref(db, statePath), (snap) => {
     if (inGame) window.dispatchEvent(new CustomEvent("sumo:state", { detail: snap.val() || {} }));
@@ -287,6 +290,10 @@ function beginGame() {
     setPause: (paused) => paused
       ? set(ref(db, `${statePath}/pause`), { by: role, at: Date.now() })
       : remove(ref(db, `${statePath}/pause`)),
+    resetMatch: () => {
+      finished = false;
+      return remove(ref(db, `${statePath}/pause`)).catch(() => {});
+    },
   };
 
   ui.lobby.classList.add("hidden");

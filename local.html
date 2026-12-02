@@ -22,6 +22,7 @@
     </aside>
     <div class="hintbar"><kbd>P</kbd> pause <span>·</span> hold still to <b>brace</b></div>
     <button class="mute" id="muteBtn" type="button" aria-label="Toggle sound">SOUND ON</button>
+    <button class="pause-fab" id="pauseMobileBtn" type="button" aria-label="Pause game">PAUSE</button>
     <button class="mute leave-local" id="leaveLocalBtn" type="button">LEAVE</button>
     <div class="overlay" id="startScreen">
       <div class="panel small">
@@ -41,7 +42,11 @@
         <div class="eyebrow">MATCH OVER</div>
         <h2 class="end-title" id="endTitle">CYAN WINS</h2>
         <div class="results" id="resultsBody"></div>
-        <button class="cta" id="againBtn" type="button">PLAY AGAIN</button>
+        <div class="btn-row">
+          <button class="cta" id="rematchBtn" type="button">REMATCH</button>
+          <button class="ghost" id="againBtn" type="button">MAIN MENU</button>
+        </div>
+        <p class="rematch-note" id="rematchNote"></p>
       </div>
     </div>
     <div class="overlay hidden" id="pauseScreen">
@@ -49,6 +54,10 @@
         <div class="eyebrow">Take a breath</div>
         <h2>PAUSED</h2>
         <p class="tagline" id="pauseNote">Press <kbd>P</kbd> to resume.</p>
+        <div class="pause-settings">
+          <button class="ghost" id="pauseSoundBtn" type="button">SOUND ON</button>
+          <button class="ghost pause-orientation" id="pauseOrientationBtn" type="button">LANDSCAPE</button>
+        </div>
         <div class="btn-row"><button class="ghost" id="resumeBtn" type="button">Resume</button><button class="ghost" id="restartBtn" type="button">Restart</button></div>
       </div>
     </div>

@@ -6,7 +6,7 @@ A neon browser sumo brawler for **2–10 players online**, plus a local two-play
 
 Choose **Local 2-player** on the landing page. Player 1 moves with **WASD** and dashes with **Space**; Player 2 moves with the **arrow keys** and dashes with **Enter**. Hold still to brace. Local mode supports free-for-all or a 1v1 team match and 1–10 rounds. No Firebase connection is needed.
 
-On touch devices the online match shows an on-screen joystick, **Dash**, and **Pause** buttons for the local player. Each online player should join from their own device; the joystick only controls slot 0 in local two-player mode.
+On touch devices the online match shows an on-screen joystick, **Dash**, and a top-right **Pause** button for the local player. The pause menu includes sound and, on touch devices, an orientation control. Each online player should join from their own device; the joystick only controls slot 0 in local two-player mode.
 
 ## Set up Firebase (once)
 
@@ -32,7 +32,7 @@ Run `npm run build`. Deploy the generated `dist/` folder to Firebase Hosting, Ne
 
 Host settings can only be changed while the room is **waiting**. Guests see a read-only summary such as `Team match · Players 3/6 · 5 rounds`. At most **5 rooms** can run at once; a full lobby shows “All 5 rooms are in use.”
 
-Online, move with **WASD**; hold still to brace; **Space** dashes. **P** or **Escape** pauses or resumes the match for everyone, and **M** mutes locally.
+Online, move with **WASD**; hold still to brace; **Space** dashes. **P** or **Escape** pauses or resumes the match for everyone, and **M** mutes locally. Touch devices get a top-right **Pause** button instead of relying on a keyboard; the pause menu also holds **Sound** and **Orientation** controls.
 
 ## Modes
 
@@ -74,7 +74,7 @@ Each client simulates only its local player; remote players are interpolated fro
 - `sumo:stop` — return the canvas to the lobby.
 - `sumo:opponent-left` — a player slot or the room disappeared.
 
-`window.sumoLeave(message?)` cleans up the room (the host removes the room and its slot; a guest removes only their player and state), cancels `onDisconnect` handlers, and returns to the lobby. The online results screen uses **LEAVE ROOM** instead of a rematch flow.
+`window.sumoLeave(message?)` cleans up the room (the host removes the room and its slot; a guest removes only their player and state), cancels `onDisconnect` handlers, and returns to the lobby. The online results screen offers **REMATCH** and **LEAVE ROOM**. The host can press **REMATCH** to restart a fresh match with the same room, roster, mode, and round settings without anyone reconnecting; guests see the host's new countdown automatically. A rematch needs at least two players in the room.
 
 ## Cleanup
 

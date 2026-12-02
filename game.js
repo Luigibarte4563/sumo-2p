@@ -86,8 +86,13 @@
     lbMode: document.getElementById('lbMode'),
     lbBody: document.getElementById('lbBody'),
     mute: document.getElementById('muteBtn'),
+    pauseMobile: document.getElementById('pauseMobileBtn'),
+    pauseSound: document.getElementById('pauseSoundBtn'),
+    pauseOrientation: document.getElementById('pauseOrientationBtn'),
     startBtn: document.getElementById('startBtn'),
     againBtn: document.getElementById('againBtn'),
+    rematchBtn: document.getElementById('rematchBtn'),
+    rematchNote: document.getElementById('rematchNote'),
     resumeBtn: document.getElementById('resumeBtn'),
     restartBtn: document.getElementById('restartBtn'),
     localMode: document.getElementById('localMode'),
@@ -465,6 +470,8 @@
     hide(el.start);
     hide(el.end);
     hide(el.pause);
+    if (el.rematchBtn) { el.rematchBtn.disabled = false; el.rematchBtn.textContent = 'REMATCH'; }
+    if (el.rematchNote) el.rematchNote.textContent = '';
     el.game.classList.remove('menu-open');
     beginRound();
     updateHUD();
@@ -482,6 +489,38 @@
       settings: { mode, rounds, maxPlayers: 2 },
       me: { uid: 'local-1', name: 'PLAYER 1' },
     });
+  }
+
+  function resetMatchProgress() {
+    state.scores = {};
+    state.teamScores = { a: 0, b: 0 };
+    state.round = 1;
+    state.suddenDeath = false;
+    state.matchOver = false;
+    state.winner = '';
+    state.roundWinner = '';
+    state.banner = null;
+    state.survivorsAwarded = false;
+    for (const p of state.players) p.survived = 0;
+  }
+
+  function rematchMatch() {
+    if (!state.matchOver || state.players.length < 2) return;
+    if (state.online && !state.online.isHost) return;
+    resetMatchProgress();
+    hide(el.end);
+    hide(el.pause);
+    beginRound();
+    updateHUD();
+    if (state.online) {
+      window.sumoNet?.resetMatch?.();
+      const scores = {};
+      for (const p of state.players) scores[p.uid] = 0;
+      window.sumoNet?.writeMatch?.({
+        m: 'countdown', r: 1, scores, teamScores: { a: 0, b: 0 },
+        k: 0, f: 0, w: '', n: '',
+      });
+    }
   }
 
   function beginRound() {
@@ -1364,6 +1403,17 @@
     if (particles.length > 1000) particles.splice(0, particles.length - 1000);
   }
 
+  function updateRematchControl() {
+    const canRematch = !state.online || state.online.isHost;
+    const enoughPlayers = state.players.length >= 2;
+    if (el.rematchBtn) el.rematchBtn.disabled = !canRematch || !enoughPlayers;
+    if (el.rematchNote) {
+      el.rematchNote.textContent = state.online && !canRematch
+        ? 'Only the host can start a rematch.'
+        : !enoughPlayers ? 'A rematch needs at least 2 players.' : '';
+    }
+  }
+
   function showEnd() {
     const teamWin = state.winner === 'a' || state.winner === 'b';
     const winner = !teamWin && state.winner
@@ -1378,7 +1428,9 @@
       el.endTitle.style.textShadow = `0 0 50px ${rgba(color, 0.55)}`;
     }
     if (el.resultsBody) el.resultsBody.innerHTML = resultsHTML();
-    if (el.againBtn) el.againBtn.textContent = state.online ? 'LEAVE ROOM' : 'PLAY AGAIN';
+    if (el.rematchBtn) el.rematchBtn.textContent = 'REMATCH';
+    if (el.againBtn) el.againBtn.textContent = state.online ? 'LEAVE ROOM' : 'MAIN MENU';
+    updateRematchControl();
     show(el.end);
     hide(el.pause);
     Sound.win();
@@ -1496,6 +1548,7 @@
         finishMatch(state.players[0]?.uid || null);
       }
     }
+    if (state.matchOver) updateRematchControl();
     updateHUD();
   }
 
@@ -1514,7 +1567,15 @@
     state.winner = typeof m.w === 'string' ? m.w : '';
 
     if (enteringCountdown) {
+      const newMatch = state.matchOver;
+      state.matchOver = false;
+      state.winner = '';
+      state.roundWinner = '';
+      state.suddenDeath = false;
+      if (newMatch) for (const p of state.players) p.survived = 0;
       state.round = incomingRound;
+      hide(el.end);
+      hide(el.pause);
       beginRound();
     } else {
       state.round = incomingRound;
@@ -1592,12 +1653,12 @@
     Sound.init();
     const m = Sound.toggle();
     if (el.mute) el.mute.textContent = m ? 'SOUND OFF' : 'SOUND ON';
-    if (mobileSoundButton) mobileSoundButton.textContent = m ? 'SOUND OFF' : 'SOUND ON';
+    if (el.pauseSound) el.pauseSound.textContent = m ? 'SOUND OFF' : 'SOUND ON';
   }
 
   function updateOrientationControl() {
-    if (!orientationButton) return;
-    orientationButton.textContent = window.innerHeight >= window.innerWidth ? 'LANDSCAPE' : 'PORTRAIT';
+    if (!el.pauseOrientation) return;
+    el.pauseOrientation.textContent = window.innerHeight >= window.innerWidth ? 'LANDSCAPE' : 'PORTRAIT';
   }
 
   async function toggleOrientation() {
@@ -1614,8 +1675,6 @@
     updateOrientationControl();
   }
 
-  let orientationButton = null, mobileSoundButton = null;
-
   function setupTouchControls() {
     const touchFirst = window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth <= 900;
     if (!touchFirst) return;
@@ -1627,35 +1686,12 @@
         <div class="joystick-base"><div class="joystick-knob"></div></div>
       </div>
       <div class="touch-actions">
-        <button class="settings" data-action="settings" aria-label="Open game settings">SETTINGS</button>
-        <button class="pause" data-code="KeyP" aria-label="Pause or resume">PAUSE</button>
         <button class="dash" data-code="Space" aria-label="Dash">DASH</button>
-        <div class="touch-settings-panel hidden" aria-label="Game settings">
-          <button data-action="orientation" aria-label="Change screen orientation">LANDSCAPE</button>
-          <button data-action="sound" aria-label="Toggle sound">SOUND ON</button>
-        </div>
       </div>`;
     el.game.appendChild(controls);
 
-    orientationButton = controls.querySelector('[data-action="orientation"]');
-    mobileSoundButton = controls.querySelector('[data-action="sound"]');
-    const settingsButton = controls.querySelector('[data-action="settings"]');
-    const settingsPanel = controls.querySelector('.touch-settings-panel');
     const joystick = controls.querySelector('.touch-joystick');
     const knob = controls.querySelector('.joystick-knob');
-    settingsButton.addEventListener('pointerdown', (event) => {
-      event.preventDefault();
-      settingsPanel.classList.toggle('hidden');
-    });
-    orientationButton.addEventListener('pointerdown', (event) => {
-      event.preventDefault();
-      toggleOrientation();
-    });
-    mobileSoundButton.addEventListener('pointerdown', (event) => {
-      event.preventDefault();
-      toggleMute();
-    });
-    updateOrientationControl();
 
     const setKnob = (dx, dy) => {
       knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
@@ -1780,8 +1816,17 @@
   el.startBtn?.addEventListener('click', (e) => { e.currentTarget.blur(); if (!state.online) startLocal(); });
   el.againBtn?.addEventListener('click', (e) => {
     e.currentTarget.blur();
-    state.online ? window.sumoLeave?.('Match over.') : startLocal();
+    if (state.online) window.sumoLeave?.('Match over.');
+    else location.href = 'index.html';
   });
+  el.rematchBtn?.addEventListener('click', (e) => {
+    e.currentTarget.blur();
+    if (state.online) rematchMatch();
+    else startLocal();
+  });
+  el.pauseMobile?.addEventListener('click', (e) => { e.currentTarget.blur(); togglePause(); });
+  el.pauseSound?.addEventListener('click', (e) => { e.currentTarget.blur(); toggleMute(); });
+  el.pauseOrientation?.addEventListener('click', (e) => { e.currentTarget.blur(); toggleOrientation(); });
   el.resumeBtn?.addEventListener('click', (e) => { e.currentTarget.blur(); togglePause(); });
   el.restartBtn?.addEventListener('click', (e) => {
     e.currentTarget.blur();
@@ -1832,6 +1877,8 @@
     hide(el.start);
     hide(el.end);
     hide(el.pause);
+    if (el.rematchBtn) el.rematchBtn.disabled = false;
+    if (el.rematchNote) el.rematchNote.textContent = '';
     el.game.classList.add('menu-open');
     particles.length = 0;
     updateHUD();

@@ -366,6 +366,52 @@ canvas { display: block; width: 100%; height: 100%; }
 
 .mute:hover { color: var(--ink); background: rgba(255, 255, 255, .1); }
 
+.pause-fab {
+  display: none;
+  position: fixed;
+  top: 14px;
+  right: 14px;
+  z-index: 9;
+  padding: 9px 15px;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .16em;
+  color: #04121a;
+  background: var(--p1);
+  border: 1px solid rgba(196, 239, 255, .42);
+  border-radius: 999px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, .3);
+  cursor: pointer;
+  transition: opacity .25s ease, transform .15s ease;
+}
+
+.pause-fab:active { transform: scale(.95); }
+
+.menu-open .pause-fab { opacity: 0; pointer-events: none; }
+
+.pause-settings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+  width: min(340px, 100%);
+  margin: 0 auto 4px;
+}
+
+.pause-settings .ghost { padding: 11px 14px; font-size: 12px; letter-spacing: .06em; }
+
+.pause-orientation { display: none; }
+
+.rematch-note { min-height: 17px; margin: 10px 0 0; font-size: 11px; letter-spacing: .03em; color: #8fa8c4; }
+
+.cta:disabled { opacity: .42; cursor: not-allowed; animation: none; transform: none; box-shadow: none; }
+
+@media (pointer: coarse), (max-width: 900px) {
+  .pause-fab { display: block; }
+  .pause-orientation { display: inline-block; }
+  .pause-settings { grid-template-columns: 1fr 1fr; }
+}
+
 /* Touch controls are inserted by game.js only on touch-first devices. */
 .touch-controls { display: none; }
 @media (pointer: coarse), (max-width: 900px) {
