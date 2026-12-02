@@ -4,7 +4,7 @@
 
   const TAU = Math.PI * 2;
   const MAX_PLAYERS = 10;
-  const DEFAULT_ROUNDS = 3;
+  const DEFAULT_BEST_OF = 3;
 
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const smooth = (t) => t * t * (3 - 2 * t);
@@ -47,7 +47,7 @@
     mode: 'menu', // menu | countdown | playing | roundEnd | matchEnd | paused | lobby
     time: 0,
     round: 1,
-    totalRounds: DEFAULT_ROUNDS,
+    bestOf: DEFAULT_BEST_OF,
     gameMode: 'ffa', // ffa | team
     suddenDeath: false,
     scores: {},
@@ -86,9 +86,9 @@
     lbMode: document.getElementById('lbMode'),
     lbBody: document.getElementById('lbBody'),
     mute: document.getElementById('muteBtn'),
+    netLatency: document.getElementById('netLatency'),
     pauseMobile: document.getElementById('pauseMobileBtn'),
     pauseSound: document.getElementById('pauseSoundBtn'),
-    pauseOrientation: document.getElementById('pauseOrientationBtn'),
     startBtn: document.getElementById('startBtn'),
     againBtn: document.getElementById('againBtn'),
     rematchBtn: document.getElementById('rematchBtn'),
@@ -229,6 +229,7 @@
       eliminated: false, survived: 0,
       snap: { prev: null, next: null },
       lastDashEffect: 0, lastTrailAt: 0,
+      push: null,
     };
     p.cfg = cfgOf(p.color);
     return p;
@@ -288,6 +289,7 @@
   function resetPlayer(p) {
     p.r = state.playerR;
     p.vx = 0; p.vy = 0;
+    p.push = null;
     p.dashT = 0; p.dashCd = 0; p.dashQueued = false; p.effectId = 0;
     p.bracing = true; p.falling = false; p.fallT = 0; p.trailT = 0;
     p.eliminated = false;
@@ -391,10 +393,12 @@
     return Number.isFinite(n) ? n : 0;
   }
 
+  function winsNeeded() { return Math.floor(state.bestOf / 2) + 1; }
+
   function roundLabel() {
     if (state.suddenDeath) return 'SUDDEN DEATH';
     if (state.mode === 'matchEnd') return 'FINAL RESULT';
-    return `ROUND ${state.round} / ${state.totalRounds}`;
+    return `ROUND ${state.round} · BEST OF ${state.bestOf}`;
   }
 
   function renderLeaderboard() {
@@ -443,6 +447,7 @@
 
   function startConfigured(detail) {
     Sound.init();
+    lockLandscapeIfMobile();
     state.online = detail.local ? null : {
       code: detail.code,
       role: detail.role,
@@ -452,7 +457,8 @@
     };
     state.local = !!detail.local;
     state.gameMode = detail.settings?.mode === 'team' ? 'team' : 'ffa';
-    state.totalRounds = clamp(parseInt(detail.settings?.rounds, 10) || DEFAULT_ROUNDS, 1, 10);
+    const bo = parseInt(detail.settings?.bestOf ?? detail.settings?.rounds, 10);
+    state.bestOf = [3, 5].includes(bo) ? bo : DEFAULT_BEST_OF;
     state.scores = {};
     state.teamScores = { a: 0, b: 0 };
     state.round = 1;
@@ -472,6 +478,13 @@
     hide(el.pause);
     if (el.rematchBtn) { el.rematchBtn.disabled = false; el.rematchBtn.textContent = 'REMATCH'; }
     if (el.rematchNote) el.rematchNote.textContent = '';
+    if (el.pauseNote) el.pauseNote.innerHTML = state.online?.isHost === false ? 'Only the host can pause or resume.' : 'Press <kbd>P</kbd> to resume.';
+    if (el.resumeBtn) el.resumeBtn.disabled = !!state.online && !state.online.isHost;
+    updatePauseControl();
+    if (el.netLatency) {
+      el.netLatency.textContent = state.online ? '-- ms' : '';
+      el.netLatency.classList.toggle('hidden', !state.online);
+    }
     el.game.classList.remove('menu-open');
     beginRound();
     updateHUD();
@@ -479,14 +492,14 @@
 
   function startLocal() {
     const mode = el.localMode?.value === 'team' ? 'team' : 'ffa';
-    const rounds = clamp(parseInt(el.localRounds?.value, 10) || DEFAULT_ROUNDS, 1, 10);
+    const bestOf = [3, 5].includes(parseInt(el.localRounds?.value, 10)) ? parseInt(el.localRounds?.value, 10) : DEFAULT_BEST_OF;
     const players = [
       { uid: 'local-1', name: 'PLAYER 1', color: FFA_COLORS[0], team: mode === 'team' ? 'a' : null, local: true },
       { uid: 'local-2', name: 'PLAYER 2', color: FFA_COLORS[1], team: mode === 'team' ? 'b' : null, local: true },
     ];
     startConfigured({
       local: true, players,
-      settings: { mode, rounds, maxPlayers: 2 },
+      settings: { mode, bestOf, maxPlayers: 2 },
       me: { uid: 'local-1', name: 'PLAYER 1' },
     });
   }
@@ -504,9 +517,30 @@
     for (const p of state.players) p.survived = 0;
   }
 
+  function applyRematchVotes(votes) {
+    if (!state.online || !state.matchOver) return;
+    const ids = state.players.map((p) => p.uid).filter((uid) => !!votes[uid]);
+    const total = state.players.length;
+    const count = ids.length;
+    if (el.rematchNote) el.rematchNote.textContent = `Rematch votes: ${count}/${total}`;
+    if (el.rematchBtn) {
+      const voted = !!votes[state.online.me?.uid];
+      el.rematchBtn.disabled = voted || total < 2;
+      el.rematchBtn.textContent = voted ? `VOTED (${count}/${total})` : 'REMATCH';
+    }
+    if (state.online.isHost && total >= 2 && count === total) rematchMatch();
+  }
+
   function rematchMatch() {
     if (!state.matchOver || state.players.length < 2) return;
-    if (state.online && !state.online.isHost) return;
+    if (state.online) {
+      if (!state.online.isHost) {
+        window.sumoNet?.voteRematch?.();
+        if (el.rematchBtn) el.rematchBtn.disabled = true;
+        return;
+      }
+      window.sumoNet?.clearRematch?.();
+    }
     resetMatchProgress();
     hide(el.end);
     hide(el.pause);
@@ -720,11 +754,8 @@
     const tot = imA + imB;
     const wA = localA ? (localB ? imA / tot : 1) : 0;
     const wB = localB ? (localA ? imB / tot : 1) : 0;
-
-    a.x -= nx * overlap * wA;
-    a.y -= ny * overlap * wA;
-    b.x += nx * overlap * wB;
-    b.y += ny * overlap * wB;
+    if (localA) { a.x -= nx * overlap * wA; a.y -= ny * overlap * wA; }
+    if (localB) { b.x += nx * overlap * wB; b.y += ny * overlap * wB; }
 
     const vn = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
     if (vn <= 0) return;
@@ -733,6 +764,14 @@
     const j = (-(1 + e) * vn) / tot;
     if (localA) { a.vx += j * imA * nx; a.vy += j * imA * ny; }
     if (localB) { b.vx -= j * imB * nx; b.vy -= j * imB * ny; }
+    if (state.online) {
+      const send = (target, dvx, dvy) => {
+        if (target.local || target.falling || target.eliminated) return;
+        window.sumoNet?.writePush?.(target.uid, dvx, dvy);
+      };
+      if (!localA && localB) send(a, j * imA * nx, j * imA * ny);
+      if (!localB && localA) send(b, -j * imB * nx, -j * imB * ny);
+    }
 
     const strength = clamp(vn / 900, 0.2, 1.4);
     const scale = R0 / 300;
@@ -919,6 +958,12 @@
     return state.players.filter((p) => scoreOf(p.uid) === top).length > 1;
   }
 
+  function hasWinner() {
+    const need = winsNeeded();
+    if (state.gameMode === 'team') return state.teamScores.a >= need || state.teamScores.b >= need;
+    return state.players.some((p) => scoreOf(p.uid) >= need);
+  }
+
   function advanceRound() {
     if (state.doubleOut) {
       state.doubleOut = false;
@@ -927,16 +972,9 @@
       return;
     }
     if (state.suddenDeath) { finishMatch(); return; }
-    if (state.round >= state.totalRounds) {
-      if (isTie()) {
-        state.suddenDeath = true;
-        state.round += 1;
-        beginRound();
-      } else finishMatch();
-    } else {
-      state.round += 1;
-      beginRound();
-    }
+    if (hasWinner()) { finishMatch(); return; }
+    state.round += 1;
+    beginRound();
   }
 
   function finishMatch(forcedWinner = null) {
@@ -1403,15 +1441,21 @@
     if (particles.length > 1000) particles.splice(0, particles.length - 1000);
   }
 
-  function updateRematchControl() {
-    const canRematch = !state.online || state.online.isHost;
+  function updateRematchControl(votes = {}) {
     const enoughPlayers = state.players.length >= 2;
-    if (el.rematchBtn) el.rematchBtn.disabled = !canRematch || !enoughPlayers;
-    if (el.rematchNote) {
-      el.rematchNote.textContent = state.online && !canRematch
-        ? 'Only the host can start a rematch.'
-        : !enoughPlayers ? 'A rematch needs at least 2 players.' : '';
+    if (!state.online) {
+      if (el.rematchBtn) { el.rematchBtn.disabled = !enoughPlayers; el.rematchBtn.textContent = 'REMATCH'; }
+      if (el.rematchNote) el.rematchNote.textContent = enoughPlayers ? '' : 'A rematch needs at least 2 players.';
+      return;
     }
+    const total = state.players.length;
+    const count = state.players.filter((p) => !!votes[p.uid]).length;
+    const voted = !!votes[state.online.me?.uid];
+    if (el.rematchBtn) {
+      el.rematchBtn.disabled = voted || !enoughPlayers;
+      el.rematchBtn.textContent = voted ? `VOTED (${count}/${total})` : 'REMATCH';
+    }
+    if (el.rematchNote) el.rematchNote.textContent = enoughPlayers ? `Rematch votes: ${count}/${total}` : 'A rematch needs at least 2 players.';
   }
 
   function showEnd() {
@@ -1495,7 +1539,8 @@
 
   function interpRemotes() {
     if (!state.online) return;
-    const t = performance.now() - 60;
+    const now = performance.now();
+    const t = now - 60;
     for (const p of state.players) {
       if (p.local || p.falling || p.eliminated) continue;
       const s = p.snap.next;
@@ -1511,7 +1556,6 @@
       p.dashT = s.d ? 0.12 : 0;
       p.bracing = s.b;
 
-      const now = performance.now();
       if (s.d && now - p.lastTrailAt >= 18) {
         p.lastTrailAt = now;
         particles.push({
@@ -1634,8 +1678,18 @@
     hide(el.pause);
   }
 
+  function updatePauseControl() {
+    const fab = el.pauseMobile;
+    if (!fab) return;
+    const lock = !!state.online && !state.online.isHost;
+    fab.disabled = lock;
+    fab.style.opacity = lock ? '0.45' : '';
+    fab.style.pointerEvents = lock ? 'none' : '';
+  }
+
   function togglePause() {
     if (state.online) {
+      if (!state.online.isHost) return;
       if (state.mode === 'playing' || state.mode === 'countdown') window.sumoNet?.setPause?.(true);
       else if (state.mode === 'paused') window.sumoNet?.setPause?.(false);
       return;
@@ -1643,6 +1697,7 @@
     if (state.mode === 'playing' || state.mode === 'countdown') {
       state.pausedFrom = state.mode;
       state.mode = 'paused';
+      if (el.resumeBtn) el.resumeBtn.disabled = false;
       show(el.pause);
     } else if (state.mode === 'paused') {
       resumeCountdown();
@@ -1656,23 +1711,20 @@
     if (el.pauseSound) el.pauseSound.textContent = m ? 'SOUND OFF' : 'SOUND ON';
   }
 
-  function updateOrientationControl() {
-    if (!el.pauseOrientation) return;
-    el.pauseOrientation.textContent = window.innerHeight >= window.innerWidth ? 'LANDSCAPE' : 'PORTRAIT';
+  function isTouchFirst() {
+    return window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth <= 900;
   }
 
-  async function toggleOrientation() {
-    const target = window.innerHeight >= window.innerWidth ? 'landscape-primary' : 'portrait-primary';
+  async function lockLandscapeIfMobile() {
+    if (!isTouchFirst()) return;
     try {
-      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+      if (document.documentElement.requestFullscreen) {
         await document.documentElement.requestFullscreen();
       }
-      if (!screen.orientation?.lock) throw new Error('Orientation lock is unavailable');
-      await screen.orientation.lock(target);
+      await screen.orientation?.lock?.('landscape');
     } catch {
-      alert(`Please rotate your device to ${target.startsWith('landscape') ? 'landscape' : 'portrait'} mode.`);
+      // Ignore if not supported/allowed.
     }
-    updateOrientationControl();
   }
 
   function setupTouchControls() {
@@ -1826,14 +1878,13 @@
   });
   el.pauseMobile?.addEventListener('click', (e) => { e.currentTarget.blur(); togglePause(); });
   el.pauseSound?.addEventListener('click', (e) => { e.currentTarget.blur(); toggleMute(); });
-  el.pauseOrientation?.addEventListener('click', (e) => { e.currentTarget.blur(); toggleOrientation(); });
   el.resumeBtn?.addEventListener('click', (e) => { e.currentTarget.blur(); togglePause(); });
   el.restartBtn?.addEventListener('click', (e) => {
     e.currentTarget.blur();
     state.online ? window.sumoLeave?.('You left the match.') : startLocal();
   });
   el.mute?.addEventListener('click', (e) => { e.currentTarget.blur(); toggleMute(); });
-  window.addEventListener('resize', () => { resize(); updateOrientationControl(); });
+  window.addEventListener('resize', () => { resize(); });
   setupTouchControls();
 
   function bannerCode() {
@@ -1847,6 +1898,24 @@
   window.addEventListener('sumo:match', (e) => applyMatch(e.detail));
   window.addEventListener('sumo:state', (e) => applyState(e.detail));
   window.addEventListener('sumo:roster', (e) => applyRoster(e.detail?.players));
+  window.addEventListener('sumo:rematch-votes', (e) => applyRematchVotes(e.detail || {}));
+  window.addEventListener('sumo:pushes', (e) => {
+    if (!state.online) return;
+    const me = state.players.find((p) => p.local);
+    if (!me || me.falling || me.eliminated) return;
+    const pushes = e.detail || {};
+    let best = null, bestT = -1;
+    for (const [from, v] of Object.entries(pushes)) {
+      const t = Number(v?.t) || 0;
+      if (t > bestT) { bestT = t; best = { from, ...v }; }
+    }
+    if (!best || !Number.isFinite(best.vx) || !Number.isFinite(best.vy)) return;
+    if (bestT <= (me.push?.t || 0)) return;
+    me.push = { t: bestT, from: best.from };
+    me.vx += clamp(Number(best.vx), -2000, 2000);
+    me.vy += clamp(Number(best.vy), -2000, 2000);
+    window.sumoNet?.clearPush?.(me.uid, best.from);
+  });
 
   window.addEventListener('sumo:pause', (e) => {
     if (!state.online) return;
@@ -1857,11 +1926,13 @@
       const pausedByMe = pause.by === state.online.role;
       if (el.pauseNote) el.pauseNote.textContent = pausedByMe
         ? 'You paused the match. Press P to resume for everyone.'
-        : `${pause.by === 'host' ? 'The host' : 'A player'} paused the match. Press P to resume for everyone.`;
+        : 'The host paused the match.';
+      if (el.resumeBtn) el.resumeBtn.disabled = !state.online.isHost;
       show(el.pause);
     } else if (!pause && state.mode === 'paused') {
       resumeCountdown();
-      if (el.pauseNote) el.pauseNote.innerHTML = 'Press <kbd>P</kbd> to resume.';
+      if (el.pauseNote) el.pauseNote.innerHTML = state.online.isHost ? 'Press <kbd>P</kbd> to resume.' : 'Only the host can pause or resume.';
+      if (el.resumeBtn) el.resumeBtn.disabled = !state.online.isHost;
     }
   });
 
@@ -1879,6 +1950,10 @@
     hide(el.pause);
     if (el.rematchBtn) el.rematchBtn.disabled = false;
     if (el.rematchNote) el.rematchNote.textContent = '';
+    if (el.resumeBtn) el.resumeBtn.disabled = false;
+    if (el.pauseNote) el.pauseNote.innerHTML = 'Press <kbd>P</kbd> to resume.';
+    updatePauseControl();
+    if (el.netLatency) { el.netLatency.textContent = ''; el.netLatency.classList.add('hidden'); }
     el.game.classList.add('menu-open');
     particles.length = 0;
     updateHUD();
@@ -1915,6 +1990,11 @@
           vx: toNet(me.vx), vy: toNet(me.vy),
           a: +me.aim.toFixed(2), d: me.dashT > 0, b: me.bracing, e: me.effectId,
         });
+      }
+      if (el.netLatency) {
+        const rtt = window.sumoNet.getRtt?.();
+        el.netLatency.textContent = rtt != null ? `${rtt} ms` : '-- ms';
+        el.netLatency.classList.toggle('hidden', false);
       }
       if (state.online.isHost && live && now - lastMatchWrite >= matchEvery) {
         lastMatchWrite = now;
