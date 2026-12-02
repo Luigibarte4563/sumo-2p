@@ -8,7 +8,7 @@
         ".write": "auth != null && $code.length == 5 && ((!data.exists() && newData.exists() && newData.child('status').val() == 'waiting' && newData.child('players/' + auth.uid + '/host').val() == true) || (data.exists() && !newData.exists() && data.child('players/' + auth.uid + '/host').val() == true))",
         "settings": {
           ".write": "auth != null && $code.length == 5 && data.exists() && root.child('rooms/' + $code + '/players/' + auth.uid + '/host').val() == true && data.parent().child('status').val() == 'waiting'",
-          ".validate": "!newData.exists() || (newData.hasChildren(['maxPlayers', 'rounds', 'mode']) && newData.child('maxPlayers').isNumber() && newData.child('maxPlayers').val() >= 2 && newData.child('maxPlayers').val() <= 10 && newData.child('maxPlayers').val() == math.floor(newData.child('maxPlayers').val()) && newData.child('maxPlayers').val() >= root.child('rooms/' + $code + '/players').numChildren() && newData.child('rounds').isNumber() && newData.child('rounds').val() >= 1 && newData.child('rounds').val() <= 10 && newData.child('rounds').val() == math.floor(newData.child('rounds').val()) && newData.child('mode').isString() && (newData.child('mode').val() == 'ffa' || newData.child('mode').val() == 'team'))"
+          ".validate": "!newData.exists() || (newData.hasChildren(['maxPlayers', 'bestOf', 'mode']) && newData.child('maxPlayers').isNumber() && newData.child('maxPlayers').val() >= 2 && newData.child('maxPlayers').val() <= 10 && newData.child('maxPlayers').val() == math.floor(newData.child('maxPlayers').val()) && newData.child('maxPlayers').val() >= root.child('rooms/' + $code + '/players').numChildren() && newData.child('bestOf').isNumber() && (newData.child('bestOf').val() == 3 || newData.child('bestOf').val() == 5) && newData.child('mode').isString() && (newData.child('mode').val() == 'ffa' || newData.child('mode').val() == 'team'))"
         },
         "status": {
           ".write": "auth != null && $code.length == 5 && root.child('rooms/' + $code + '/players/' + auth.uid + '/host').val() == true",
@@ -46,8 +46,22 @@
             ".validate": "!newData.exists() || (newData.hasChildren(['m', 'r', 'scores', 'teamScores', 'k', 'f', 'w', 'n']) && newData.child('m').isString() && (newData.child('m').val() == 'countdown' || newData.child('m').val() == 'playing' || newData.child('m').val() == 'roundEnd' || newData.child('m').val() == 'matchEnd') && newData.child('r').isNumber() && newData.child('r').val() >= 1 && newData.child('r').val() <= 11 && newData.child('scores').val() != null && newData.child('scores').numChildren() <= 10 && newData.child('teamScores').hasChildren(['a', 'b']) && newData.child('teamScores/a').isNumber() && newData.child('teamScores/a').val() >= 0 && newData.child('teamScores/b').isNumber() && newData.child('teamScores/b').val() >= 0 && newData.child('k').isNumber() && newData.child('k').val() >= 0 && newData.child('k').val() <= 1 && newData.child('f').isNumber() && newData.child('f').val() >= 0 && newData.child('f').val() <= 1023 && newData.child('w').isString() && newData.child('w').val().length <= 128 && newData.child('n').isString() && newData.child('n').val().length <= 2)"
           },
           "pause": {
-            ".write": "auth != null && $code.length == 5 && root.child('rooms/' + $code + '/players/' + auth.uid).exists()",
+            ".write": "auth != null && $code.length == 5 && root.child('rooms/' + $code + '/players/' + auth.uid + '/host').val() == true",
             ".validate": "!newData.exists() || (newData.hasChildren(['by', 'at']) && newData.child('by').isString() && newData.child('at').isNumber())"
+          },
+          "rematch": {
+            "$uid": {
+              ".write": "auth != null && $code.length == 5 && auth.uid == $uid && root.child('rooms/' + $code + '/players/' + auth.uid).exists()",
+              ".validate": "!newData.exists() || (newData.isBoolean() && newData.val() == true)"
+            }
+          },
+          "push": {
+            "$target": {
+              "$pusher": {
+                ".write": "auth != null && $code.length == 5 && (auth.uid == $pusher || auth.uid == $target) && root.child('rooms/' + $code + '/players/' + auth.uid).exists()",
+                ".validate": "!newData.exists() || (newData.hasChildren(['vx','vy','t']) && newData.child('vx').isNumber() && newData.child('vy').isNumber() && newData.child('t').isNumber())"
+              }
+            }
           }
         }
       }

@@ -17,11 +17,12 @@
     <canvas id="arena" aria-label="Local two-player sumo arena"></canvas>
     <div class="vignette"></div>
     <aside class="leaderboard" id="leaderboard" aria-label="Live scoreboard">
-      <div class="lb-head"><div class="lb-round" id="lbRound">ROUND 1 / 3</div><div class="lb-mode" id="lbMode">FREE-FOR-ALL</div></div>
+      <div class="lb-head"><div class="lb-round" id="lbRound">ROUND 1 · BEST OF 3</div><div class="lb-mode" id="lbMode">FREE-FOR-ALL</div></div>
       <div class="lb-body" id="lbBody"></div>
     </aside>
     <div class="hintbar"><kbd>P</kbd> pause <span>·</span> hold still to <b>brace</b></div>
     <button class="mute" id="muteBtn" type="button" aria-label="Toggle sound">SOUND ON</button>
+    <div class="net-latency hidden" id="netLatency" aria-live="polite"></div>
     <button class="pause-fab" id="pauseMobileBtn" type="button" aria-label="Pause game">PAUSE</button>
     <button class="mute leave-local" id="leaveLocalBtn" type="button">LEAVE</button>
     <div class="overlay" id="startScreen">
@@ -30,7 +31,7 @@
         <h2>READY?</h2>
         <div class="local-settings">
           <label for="localMode">MODE<select id="localMode"><option value="ffa">Free-for-all</option><option value="team">1v1 Teams</option></select></label>
-          <label for="localRounds">ROUNDS<select id="localRounds"></select></label>
+          <label for="localRounds">BEST OF<select id="localRounds"><option value="3" selected>Best of 3</option><option value="5">Best of 5</option></select></label>
         </div>
         <p class="tagline">P1: WASD + Space · P2: Arrows + Enter</p>
         <button class="cta" id="startBtn" type="button">START MATCH</button>
@@ -56,7 +57,6 @@
         <p class="tagline" id="pauseNote">Press <kbd>P</kbd> to resume.</p>
         <div class="pause-settings">
           <button class="ghost" id="pauseSoundBtn" type="button">SOUND ON</button>
-          <button class="ghost pause-orientation" id="pauseOrientationBtn" type="button">LANDSCAPE</button>
         </div>
         <div class="btn-row"><button class="ghost" id="resumeBtn" type="button">Resume</button><button class="ghost" id="restartBtn" type="button">Restart</button></div>
       </div>
@@ -64,8 +64,6 @@
   </div>
   <script type="module" src="game.js"></script>
   <script>
-    const rounds = document.getElementById('localRounds');
-    for (let i = 1; i <= 10; i++) rounds.insertAdjacentHTML('beforeend', `<option value="${i}"${i === 3 ? ' selected' : ''}>${i}</option>`);
     document.getElementById('leaveLocalBtn').addEventListener('click', () => { location.href = 'index.html'; });
   </script>
 </body>

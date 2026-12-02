@@ -16,7 +16,7 @@ const FFA_COLORS = [
 ];
 const TEAM_COLORS = { a: "#38e1ff", b: "#ff5d8f" };
 const MODE_LABEL = { ffa: "Free-for-all", team: "Team match" };
-const DEFAULT_SETTINGS = { maxPlayers: 2, rounds: 3, mode: "ffa" };
+const DEFAULT_SETTINGS = { maxPlayers: 2, bestOf: 3, mode: "ffa" };
 
 const ui = {
   lobby: $("lobbyUi"), intro: $("introView"), play: $("playBtn"),
@@ -162,7 +162,7 @@ function setSettingsInputs() {
   const count = entries().length;
   const settings = roomSettings;
   ui.maxPlayers.value = String(Math.max(count, Number(settings.maxPlayers) || 2));
-  ui.rounds.value = String(settings.rounds || 3);
+  ui.rounds.value = String([3, 5].includes(Number(settings.bestOf)) ? settings.bestOf : 3);
   ui.mode.value = settings.mode === "team" ? "team" : "ffa";
   for (const option of ui.maxPlayers.options) option.disabled = Number(option.value) < count;
 }
@@ -182,7 +182,7 @@ function renderRoom() {
   ui.statusText.textContent = waiting
     ? "Waiting for players. The host starts the match."
     : "Match in progress.";
-  ui.settingsSummary.textContent = `${MODE_LABEL[mode]} · Players ${count}/${max} · ${roomSettings.rounds || 3} rounds`;
+  ui.settingsSummary.textContent = `${MODE_LABEL[mode]} · Players ${count}/${max} · Best of ${roomSettings.bestOf || 3}`;
   ui.settingsControls.classList.toggle("hidden", !(host && waiting));
   ui.settingsSummary.classList.toggle("hidden", host && waiting);
   ui.inviteRow.classList.toggle("hidden", !host);
@@ -282,18 +282,35 @@ function beginGame() {
   unsubs.push(onValue(ref(db, `${statePath}/pause`), (snap) => {
     if (inGame) window.dispatchEvent(new CustomEvent("sumo:pause", { detail: snap.val() }));
   }));
+  unsubs.push(onValue(ref(db, `${statePath}/rematch`), (snap) => {
+    if (inGame) window.dispatchEvent(new CustomEvent("sumo:rematch-votes", { detail: snap.val() || {} }));
+  }));
+  unsubs.push(onValue(ref(db, `${statePath}/push/${user.uid}`), (snap) => {
+    if (inGame) window.dispatchEvent(new CustomEvent("sumo:pushes", { detail: snap.val() || {} }));
+  }));
 
+  let lastRtt = null;
   window.sumoNet = {
     statePath,
-    writeOwn: (data) => set(ref(db, `${statePath}/${user.uid}`), data),
+    writeOwn: (data) => {
+      const t0 = performance.now();
+      return set(ref(db, `${statePath}/${user.uid}`), data).then(() => {
+        lastRtt = Math.round(performance.now() - t0);
+      }).catch(() => {});
+    },
     writeMatch: (data) => set(ref(db, `${statePath}/match`), data),
     setPause: (paused) => paused
       ? set(ref(db, `${statePath}/pause`), { by: role, at: Date.now() })
       : remove(ref(db, `${statePath}/pause`)),
     resetMatch: () => {
       finished = false;
-      return remove(ref(db, `${statePath}/pause`)).catch(() => {});
+      return remove(ref(db, `${statePath}/rematch`)).catch(() => {});
     },
+    voteRematch: () => set(ref(db, `${statePath}/rematch/${user.uid}`), true),
+    clearRematch: () => remove(ref(db, `${statePath}/rematch`)),
+    writePush: (target, vx, vy) => set(ref(db, `${statePath}/push/${target}/${user.uid}`), { vx: +vx.toFixed(1), vy: +vy.toFixed(1), t: Date.now() }),
+    clearPush: (target, from) => remove(ref(db, `${statePath}/push/${target}/${from}`)),
+    getRtt: () => lastRtt,
   };
 
   ui.lobby.classList.add("hidden");
@@ -574,15 +591,14 @@ ui.maxPlayers.addEventListener("change", async () => {
   renderRoom();
 });
 ui.rounds.addEventListener("change", async () => {
-  const value = Math.max(1, Math.min(10, Number(ui.rounds.value)));
-  await saveSettings({ rounds: value });
+  const value = [3, 5].includes(Number(ui.rounds.value)) ? Number(ui.rounds.value) : 3;
+  await saveSettings({ bestOf: value });
   renderRoom();
 });
 ui.mode.addEventListener("change", () => changeMode(ui.mode.value === "team" ? "team" : "ffa"));
 
 function buildSelectors() {
   for (let i = 2; i <= 10; i++) ui.maxPlayers.insertAdjacentHTML("beforeend", `<option value="${i}">${i}</option>`);
-  for (let i = 1; i <= 10; i++) ui.rounds.insertAdjacentHTML("beforeend", `<option value="${i}"${i === 3 ? " selected" : ""}>${i}</option>`);
 }
 
 (async () => {
