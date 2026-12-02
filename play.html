@@ -56,6 +56,8 @@
     .invite-row { display: flex; gap: 7px; margin-top: 13px; }
     .invite-row input { flex: 1; font-size: 11px; }
     .invite-row button { flex: 0 0 auto; min-height: 34px; padding: 0 10px; font-size: 10px; }
+    .qr-wrap { margin-top: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+    .qr-wrap canvas { width: min(180px, 60vw); height: auto; padding: 8px; border-radius: 10px; background: #fff; }
     .settings-note { margin-top: 8px; font-size: 11px; color: #8fa8c4; }
     @media (max-width: 520px) { .lobby .panel { padding: 18px; } .lobby h1 { font-size: 28px; } .settings-grid { grid-template-columns: 1fr; } .player-list { max-height: 220px; } }
   </style>
@@ -162,6 +164,10 @@
           <div class="invite-row" id="inviteRow">
             <input id="inviteLink" type="text" readonly aria-label="Invite link">
             <button id="copyBtn" type="button" class="alt">Copy link</button>
+          </div>
+          <div class="qr-wrap hidden" id="qrWrap">
+            <canvas id="qrCanvas" aria-label="Room QR code"></canvas>
+            <p class="note" style="margin-top:6px;text-align:center">Scan to join</p>
           </div>
         </div>
 

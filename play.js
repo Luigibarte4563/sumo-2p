@@ -4,6 +4,7 @@ import {
   getDatabase, ref, set, update, get, onValue, runTransaction, onDisconnect, remove,
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 import { firebaseConfig } from "./config.js";
+import QRCode from "qrcode";
 
 const db = getDatabase(initializeApp(firebaseConfig));
 const auth = getAuth();
@@ -31,7 +32,7 @@ const ui = {
   playerList: $("playerList"), ready: $("readyBtn"), start: $("startBtn"),
   exit: $("exitBtn"), startNote: $("startNote"),
   inviteRow: $("inviteRow"), inviteLink: $("inviteLink"), copy: $("copyBtn"),
-  error: $("lobbyError"),
+  qrWrap: $("qrWrap"), qrCanvas: $("qrCanvas"),  error: $("lobbyError"),
 };
 
 let user = null, code = "", role = "";
@@ -150,6 +151,7 @@ function showMenu(message) {
   ui.intro.classList.add("hidden");
   ui.menuView.classList.remove("hidden");
   ui.roomView.classList.add("hidden");
+  ui.qrWrap.classList.add("hidden");
   ui.code.readOnly = false;
   ui.ready.disabled = true;
   selectMode("host");
@@ -419,6 +421,8 @@ async function createRoom() {
   await disconnectState.remove().catch(() => {});
 
   ui.inviteLink.value = `${location.origin}${location.pathname}#${code}`;
+  QRCode.toCanvas(ui.qrCanvas, ui.inviteLink.value, { width: 180, margin: 1, color: { dark: "#0a1423", light: "#ffffff" } }).catch(() => {});
+  ui.qrWrap.classList.remove("hidden");
   ui.code.readOnly = true;
   ui.menuView.classList.add("hidden");
   ui.roomView.classList.remove("hidden");
@@ -559,6 +563,7 @@ ui.copy.addEventListener("click", async () => {
   try { await navigator.clipboard.writeText(ui.inviteLink.value); showError("Link copied."); }
   catch { ui.inviteLink.select(); showError("Select and copy the link above."); }
 });
+
 ui.exit.addEventListener("click", () => { ui.exit.blur(); window.sumoLeave("You left the room."); });
 ui.ready.addEventListener("click", () => {
   ui.ready.blur();
