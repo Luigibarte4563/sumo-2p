@@ -18,7 +18,7 @@ const FFA_COLORS = [
 const TEAM_COLORS = { a: "#38e1ff", b: "#ff5d8f" };
 const MODE_LABEL = { ffa: "Free-for-all", team: "Team match" };
 const BEST_OF = [1, 3, 5, 7, 9];
-const DEFAULT_SETTINGS = { maxPlayers: 2, bestOf: 3, mode: "ffa" };
+const DEFAULT_SETTINGS = { maxPlayers: 2, bestOf: 3, mode: "ffa", powerups: true };
 const validBestOf = (value) => BEST_OF.includes(Number(value)) ? Number(value) : 3;
 const ROOM_IDLE_MS = 15 * 60 * 1000;
 
@@ -31,7 +31,7 @@ const ui = {
   create: $("createBtn"), join: $("joinBtn"),
   roomCode: $("roomCode"), roomCount: $("roomCount"), statusText: $("roomStatusText"),
   settingsControls: $("settingsControls"), settingsSummary: $("settingsSummary"),
-  maxPlayers: $("maxPlayersSelect"), bestOf: $("bestOfSelect"), mode: $("modeSelect"),
+  maxPlayers: $("maxPlayersSelect"), bestOf: $("bestOfSelect"), mode: $("modeSelect"), powerups: $("powerupsSelect"),
   playerList: $("playerList"), ready: $("readyBtn"), start: $("startBtn"),
   exit: $("exitBtn"), startNote: $("startNote"),
   inviteRow: $("inviteRow"), inviteLink: $("inviteLink"), copy: $("copyBtn"),
@@ -182,6 +182,7 @@ function setSettingsInputs() {
   ui.maxPlayers.value = String(Math.max(count, Number(settings.maxPlayers) || 2));
   ui.bestOf.value = String(validBestOf(settings.bestOf));
   ui.mode.value = settings.mode === "team" ? "team" : "ffa";
+  ui.powerups.value = String(!!settings.powerups);
   for (const option of ui.maxPlayers.options) option.disabled = Number(option.value) < count;
 }
 
@@ -201,7 +202,7 @@ function renderRoom() {
   ui.statusText.textContent = waiting
     ? "Waiting for players. The host starts the match."
     : "Match in progress.";
-  ui.settingsSummary.textContent = `${MODE_LABEL[mode]} · Players ${count}/${max} · Best of ${validBestOf(roomSettings.bestOf)}`;
+  ui.settingsSummary.textContent = `${MODE_LABEL[mode]} · Players ${count}/${max} · Best of ${validBestOf(roomSettings.bestOf)} · Power-ups ${roomSettings.powerups ? "on" : "off"}`;
   ui.settingsControls.classList.toggle("hidden", !(host && waiting));
   ui.settingsSummary.classList.toggle("hidden", host && waiting);
   ui.inviteRow.classList.toggle("hidden", !host);
@@ -212,6 +213,7 @@ function renderRoom() {
   ui.maxPlayers.disabled = !(host && waiting);
   ui.bestOf.disabled = !(host && waiting);
   ui.mode.disabled = !(host && waiting);
+  ui.powerups.disabled = !(host && waiting);
 
   ui.playerList.innerHTML = list.map((p) => {
     const color = displayColor(p, list);
@@ -641,6 +643,10 @@ ui.bestOf.addEventListener("change", async () => {
   renderRoom();
 });
 ui.mode.addEventListener("change", () => changeMode(ui.mode.value === "team" ? "team" : "ffa"));
+ui.powerups.addEventListener("change", async () => {
+  await saveSettings({ powerups: ui.powerups.value === "true" });
+  renderRoom();
+});
 
 function buildSelectors() {
   for (let i = 2; i <= 10; i++) ui.maxPlayers.insertAdjacentHTML("beforeend", `<option value="${i}">${i}</option>`);

@@ -72,6 +72,11 @@
     pausedFrom: 'playing',
     matchOver: false,
     playerR: 24,
+    powerups: false,
+    pickup: null,
+    pickupNext: 0,
+    pickupClaim: null,
+    slipperyUntil: 0,
   };
 
   const el = {
@@ -98,6 +103,7 @@
     restartBtn: document.getElementById('restartBtn'),
     localMode: document.getElementById('localMode'),
     localBestOf: document.getElementById('localBestOf'),
+    localPowerups: document.getElementById('localPowerups'),
   };
 
   const ctx = el.canvas.getContext('2d');
@@ -190,6 +196,15 @@
       this.tone(1320, 0.22, { type: 'triangle', vol: 0.08, delay: 0.02 });
     },
 
+    powerup() {
+      [880, 1320, 1760].forEach((f, i) => this.tone(f, 0.15, { type: 'triangle', vol: 0.12, delay: i * 0.06 }));
+    },
+
+    shield() {
+      this.tone(660, 0.2, { type: 'square', vol: 0.1 });
+      this.tone(990, 0.2, { type: 'triangle', vol: 0.08, delay: 0.06 });
+    },
+
     score() {
       [523, 784, 1046].forEach((f, i) => this.tone(f, 0.2, { type: 'triangle', vol: 0.11, delay: i * 0.1 }));
     },
@@ -226,7 +241,7 @@
       color: rec.color || FFA_COLORS[slot % FFA_COLORS.length],
       local: !!local,
       x: 0, y: 0, vx: 0, vy: 0, r: 24,
-      aim: 0, dashT: 0, dashCd: 0, dashQueued: false, effectId: 0,
+      aim: 0, dashT: 0, dashCd: 0, dashQueued: false, effect: null,
       bracing: true, falling: false, fallT: 0, trailT: 0,
       eliminated: false, survived: 0,
       snap: { prev: null, next: null },
@@ -293,7 +308,8 @@
     p.r = state.playerR;
     p.vx = 0; p.vy = 0;
     p.push = null;
-    p.dashT = 0; p.dashCd = 0; p.dashQueued = false; p.effectId = 0;
+    p.dashT = 0; p.dashCd = 0; p.dashQueued = false;
+    p.effect = null;
     p.bracing = true; p.falling = false; p.fallT = 0; p.trailT = 0;
     p.eliminated = false;
   }
@@ -468,6 +484,14 @@
     state.roundWinner = '';
     state.banner = null;
     state.shake = 0;
+    state.powerups = !!detail.settings?.powerups;
+    state.pickup = null;
+    state.pickupNext = 6 + Math.random() * 2;
+    state.pickupClaim = null;
+    state.pickupClaimT = 0;
+    state.pickupAward = null;
+    state.lastPwId = '';
+    state.slipperyUntil = 0;
     const list = (detail.players || []).slice(0, MAX_PLAYERS).map((p, i) => ({
       ...p, uid: p.uid || `player-${i + 1}`,
     }));
@@ -499,7 +523,7 @@
     ];
     startConfigured({
       local: true, players,
-      settings: { mode, bestOf, maxPlayers: 2 },
+      settings: { mode, bestOf, maxPlayers: 2, powerups: el.localPowerups?.value === 'true' },
       me: { uid: 'local-1', name: 'PLAYER 1' },
     });
   }
@@ -551,6 +575,9 @@
     state.doubleOut = false;
     state.roundWinner = '';
     state.survivorsAwarded = false;
+    state.pickup = null;
+    state.pickupClaim = null;
+    for (const p of state.players) p.effect = null;
     state.playerR = playerRadius(state.players.length);
     for (const p of state.players) {
       resetPlayer(p);
@@ -603,6 +630,14 @@
         const p = smooth(clamp((state.roundElapsed - 4) / 26, 0, 1));
         state.arena.shrink = p;
         state.arena.r = state.arena.r0 * (1 - 0.58 * p);
+        if (state.powerups && !state.pickup && !state.pickupClaim) {
+          if (state.pickupNext <= 0) {
+            state.pickup = spawnPickup();
+            state.pickupNext = 6 + Math.random() * 2;
+          } else {
+            state.pickupNext -= dt;
+          }
+        }
       }
 
       let remaining = dt;
@@ -611,9 +646,22 @@
         physics(step);
         remaining -= step;
       }
+
+      if (state.powerups && state.pickup) {
+        const pp = pickupPos(state.pickup);
+        for (const p of state.players) {
+          if (!p.local || p.falling || p.eliminated || state.pickupClaim) continue;
+          if (Math.hypot(p.x - pp.x, p.y - pp.y) < p.r + PICKUP_R) {
+            claimPickup(state.pickup, p);
+            break;
+          }
+        }
+      }
+
       if (authority()) {
         checkFalls();
         if (state.mode === 'playing' && state.roundElapsed > 40) timeoutRound();
+        if (state.powerups && state.pickup) awardPickup();
       }
     } else if (state.mode === 'roundEnd') {
       settle(dt);
@@ -627,6 +675,119 @@
   }
 
   /* ---------------- Simulation ---------------- */
+
+  const massOf = (p) => {
+    let m = p.bracing ? 2.8 : p.dashT > 0 ? 2.1 : 1;
+    if (p.effect && p.effect.type === 'heavy') m *= 1.7;
+    return m;
+  };
+
+  const PICKUP_R = 14;
+  const PICKUP_MARGIN = 40;
+
+  function spawnPickup() {
+    const types = ['heavy', 'quick', 'shield', 'slippery'];
+    const type = types[Math.floor(Math.random() * types.length)];
+    const r = state.arena.r - PICKUP_MARGIN;
+    const radius = Math.max(20, r * 0.35 + Math.random() * (r - Math.max(20, r * 0.35)));
+    const ang = Math.random() * TAU;
+    return {
+      id: String(Date.now()) + '-' + Math.floor(Math.random() * 10000),
+      type,
+      x: toNetPos(cx + Math.cos(ang) * radius, cx),
+      y: toNetPos(cy + Math.sin(ang) * radius, cy),
+    };
+  }
+
+  function pickupPos(pickup) {
+    return { x: fromNetPos(pickup.x, cx), y: fromNetPos(pickup.y, cy) };
+  }
+
+  function applyEffect(p, type) {
+    const now = Date.now();
+    const until = type === 'heavy' ? now + 4000 : type === 'quick' ? now + 60000 : type === 'shield' ? now + 15000 : now + 200;
+    p.effect = { type, until };
+    if (type === 'slippery') state.slipperyUntil = until;
+  }
+
+  function clearEffects() {
+    state.pickup = null;
+    state.pickupClaim = null;
+    state.slipperyUntil = 0;
+    for (const p of state.players) p.effect = null;
+  }
+
+  const EFFECT_CODE = { heavy: 1, quick: 2, shield: 3, slippery: 4 };
+
+  function effectToNet(effect) {
+    if (!effect || Date.now() >= effect.until) return 0;
+    const code = EFFECT_CODE[effect.type] || 0;
+    return code * 1000000 + Math.max(0, effect.until - Date.now());
+  }
+
+  function netToEffect(e) {
+    const code = Math.floor(Number(e) / 1000000);
+    const type = Object.keys(EFFECT_CODE).find((k) => EFFECT_CODE[k] === code);
+    if (!type) return null;
+    const remaining = Number(e) % 1000000;
+    if (remaining <= 0) return null;
+    return { type, until: Date.now() + remaining };
+  }
+
+  function isEffectActive(p) {
+    return !!p.effect && Date.now() < p.effect.until;
+  }
+
+  function claimPickup(pickup, player) {
+    if (state.pickupClaim) return;
+    state.pickupClaim = pickup.id;
+    state.pickupClaimT = Date.now();
+    if (!state.online) {
+      if (player) applyEffect(player, pickup.type);
+      state.pickup = null;
+      state.pickupClaim = null;
+      bannerPickup(pickup.type, player ? player.name : '');
+      Sound.powerup();
+      return;
+    }
+    // Online: claim is sent to the host via the per-frame `pc` field; the host
+    // awards to the earliest claim and notifies everyone with `pw`.
+  }
+
+  function bannerPickup(type, name) {
+    const labels = { heavy: 'HEAVY', quick: 'QUICK DASH', shield: 'SHIELD', slippery: 'SLIPPERY RING' };
+    state.banner = {
+      text: name ? name.toUpperCase() + ' GRABS ' + labels[type] : labels[type],
+      sub: 'POWER-UP', color: '#7cf29b', t: 0, dur: 1.4,
+    };
+  }
+
+  function awardPickup() {
+    const claims = [];
+    const me = state.players.find((p) => p.local);
+    if (state.pickupClaim && me) claims.push({ uid: me.uid, id: state.pickupClaim, t: state.pickupClaimT });
+    for (const p of state.players) {
+      if (!p.local && p.pc && p.pc.id === state.pickup.id) claims.push({ uid: p.uid, id: p.pc.id, t: p.pc.t });
+    }
+    if (!claims.length) return;
+    claims.sort((a, b) => a.t - b.t);
+    const winner = claims[0];
+    state.pickupAward = { id: winner.id, uid: winner.uid, type: state.pickup.type };
+    state.pickup = null;
+    state.pickupClaim = null;
+    state.pickupClaimT = 0;
+    if (winner.uid === me?.uid) {
+      applyEffect(me, state.pickupAward.type);
+      bannerPickup(state.pickupAward.type, me.name);
+      Sound.powerup();
+    }
+  }
+
+  function shiftExpiry(dur) {
+    if (dur <= 0) return;
+    state.slipperyUntil += dur;
+    for (const p of state.players) if (p.effect) p.effect.until += dur;
+  }
 
   function physics(dt) {
     const scale = R0 / 300;
@@ -652,9 +813,9 @@
           p.vy = dy * DASH_V;
           p.aim = Math.atan2(dy, dx);
           p.dashT = DASH_T;
-          p.dashCd = DASH_CD;
-          p.effectId += 1;
+          p.dashCd = DASH_CD * (p.effect && p.effect.type === 'quick' ? 0.45 : 1);
           p.bracing = false;
+          if (p.effect && p.effect.type === 'quick') p.effect = null;
           Sound.dash();
           state.shake = Math.min(12, state.shake + 2.5);
           spawnBurst(p.x - dx * p.r * 0.8, p.y - dy * p.r * 0.8, p.cfg.light, 10, 140 * scale, 2.5);
@@ -688,7 +849,7 @@
         p.vx += inp.x * ACCEL * dt;
         p.vy += inp.y * ACCEL * dt;
         const drag = moving ? 6.5 : 13;
-        const f = Math.exp(-drag * dt);
+        const f = Math.exp(-(drag * (Date.now() < state.slipperyUntil ? 0.5 : 1)) * dt);
         p.vx *= f;
         p.vy *= f;
       }
@@ -726,8 +887,20 @@
     const ny = dy / nd;
     const overlap = min - nd;
 
-    const mA = a.bracing ? 2.8 : a.dashT > 0 ? 2.1 : 1;
-    const mB = b.bracing ? 2.8 : b.dashT > 0 ? 2.1 : 1;
+    // Shield absorbs the hit entirely: no separation, no impulse, no knockback.
+    const shieldA = a.effect && a.effect.type === 'shield';
+    const shieldB = b.effect && b.effect.type === 'shield';
+    if (shieldA || shieldB) {
+      if (shieldA) a.effect = null;
+      if (shieldB) b.effect = null;
+      state.shake = Math.min(18, state.shake + 2);
+      Sound.shield();
+      spawnBurst((a.x + b.x) / 2, (a.y + b.y) / 2, '#ffffff', 6, 120 * (R0 / 300), 2);
+      return;
+    }
+
+    const mA = massOf(a);
+    const mB = massOf(b);
     const imA = 1 / mA;
     const imB = 1 / mB;
     const tot = imA + imB;
@@ -783,6 +956,7 @@
     p.eliminated = true;
     p.falling = true;
     p.fallT = 0;
+    p.effect = null;
     state.fallenMask |= (1 << p.slot);
     const dx = p.x - cx;
     const dy = p.y - cy;
@@ -1016,6 +1190,7 @@
     }
     drawBackground(t);
     drawArena(t);
+    if (state.powerups && state.pickup) drawPickup(t);
     drawParticles('back');
     drawPlayers(t);
     drawParticles('front');
@@ -1144,6 +1319,23 @@
       ctx.stroke();
     }
     ctx.restore();
+
+    if (Date.now() < state.slipperyUntil) {
+      const sg = 0.5 + 0.5 * Math.sin(t * 6);
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 4;
+      ctx.shadowColor = '#ffd166';
+      ctx.shadowBlur = 12 + sg * 10;
+      ctx.setLineDash([14, 10]);
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 10, 0, TAU);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
   }
 
   function drawParticles(pass) {
@@ -1218,6 +1410,34 @@
       ctx.beginPath();
       ctx.arc(0, 0, r * 2.2, 0, TAU);
       ctx.fill();
+    }
+
+    if (p.effect && Date.now() < p.effect.until) {
+      const ecolors = { heavy: '#ff5d8f', quick: '#5eead4', shield: '#7cf29b', slippery: '#ffd166' };
+      const ecolor = ecolors[p.effect.type];
+      const total = p.effect.type === 'heavy' ? 4000 : p.effect.type === 'quick' ? 60000 : p.effect.type === 'shield' ? 15000 : 3000;
+      const prog = 1 - (p.effect.until - Date.now()) / total;
+      const glow = r * (1.5 + 0.5 * Math.sin(t * 6));
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.35 + 0.15 * Math.sin(t * 8);
+      const egrad = ctx.createRadialGradient(0, 0, r * 0.5, 0, 0, glow);
+      egrad.addColorStop(0, rgba(ecolor, 0.5));
+      egrad.addColorStop(1, rgba(ecolor, 0));
+      ctx.fillStyle = egrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, glow, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+      if (p.effect.type === 'shield') {
+        ctx.save();
+        ctx.strokeStyle = '#7cf29b';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 1.35, 0, TAU);
+        ctx.stroke();
+        ctx.restore();
+      }
     }
 
     if (p.bracing && !p.falling && state.mode === 'playing') {
@@ -1329,6 +1549,36 @@
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('P' + (p.slot + 1), p.x, p.y - p.r * 1.7);
+    ctx.restore();
+  }
+
+  function drawPickup(t) {
+    const pp = pickupPos(state.pickup);
+    const pulse = 0.6 + 0.4 * Math.sin(t * 4);
+    const colors = { heavy: '#ff5d8f', quick: '#5eead4', shield: '#7cf29b', slippery: '#ffd166' };
+    const color = colors[state.pickup.type] || '#ffffff';
+    const glow = Math.max(12, PICKUP_R * pulse * 1.6);
+    ctx.save();
+    ctx.translate(pp.x, pp.y);
+    ctx.globalCompositeOperation = 'lighter';
+    const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, glow);
+    grad.addColorStop(0, rgba(color, 0.5));
+    grad.addColorStop(1, rgba(color, 0));
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, glow, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, PICKUP_R * pulse, 0, TAU);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-PICKUP_R * 0.5, 0);
+    ctx.lineTo(PICKUP_R * 0.5, 0);
+    ctx.moveTo(0, -PICKUP_R * 0.5);
+    ctx.lineTo(0, PICKUP_R * 0.5);
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -1486,15 +1736,6 @@
 
   /* ---------------- Remote snapshots ---------------- */
 
-  function showRemoteDashEffect(p, s) {
-    const x = fromNetPos(s.x, cx), y = fromNetPos(s.y, cy);
-    const aim = Number.isFinite(s.a) ? s.a : p.aim;
-    spawnBurst(x - Math.cos(aim) * p.r * 0.8, y - Math.sin(aim) * p.r * 0.8,
-      p.cfg.light, 10, 140 * (R0 / 300), 2.5);
-    state.shake = Math.min(12, state.shake + 2.5);
-    Sound.dash();
-  }
-
   function applyState(all) {
     if (!state.online || !all) return;
     for (const p of state.players) {
@@ -1507,10 +1748,10 @@
       };
       p.snap.prev = p.snap.next || snap;
       p.snap.next = snap;
-      if (Number.isInteger(snap.e) && snap.e > 0 && snap.e !== p.lastDashEffect) {
-        p.lastDashEffect = snap.e;
-        showRemoteDashEffect(p, snap);
-      }
+      const netEffect = netToEffect(snap.e);
+      if (netEffect) p.effect = netEffect;
+      else if (!p.effect || Date.now() >= p.effect.until) p.effect = null;
+      p.pc = v.pc || null;
     }
   }
 
@@ -1588,6 +1829,18 @@
     state.arena.r0 = R0;
     state.arena.r = R0 * (1 - 0.58 * state.arena.shrink);
     state.winner = typeof m.w === 'string' ? m.w : '';
+
+    if (state.powerups) {
+      if (m.p) state.pickup = m.p;
+      else if (state.pickup) { state.pickup = null; state.pickupClaim = null; state.pickupClaimT = 0; }
+      if (m.pw && m.pw.id !== state.lastPwId) {
+        state.lastPwId = m.pw.id;
+        const target = state.players.find((p) => p.uid === m.pw.uid);
+        if (target) applyEffect(target, m.pw.type);
+        if (target && target.local) { bannerPickup(m.pw.type, target.name); Sound.powerup(); }
+      }
+      if (m.s != null) state.slipperyUntil = Number(m.s);
+    }
 
     if (enteringCountdown) {
       const newMatch = state.matchOver;
@@ -1678,9 +1931,12 @@
     if (state.mode === 'playing' || state.mode === 'countdown') {
       state.pausedFrom = state.mode;
       state.mode = 'paused';
+      state.pauseStart = Date.now();
       if (el.resumeBtn) el.resumeBtn.disabled = false;
       show(el.pause);
     } else if (state.mode === 'paused') {
+      shiftExpiry(Date.now() - state.pauseStart);
+      state.pauseStart = 0;
       resumeCountdown();
     }
   }
@@ -1907,6 +2163,7 @@
     if (pause && (state.mode === 'playing' || state.mode === 'countdown')) {
       state.pausedFrom = state.mode;
       state.mode = 'paused';
+      state.pauseStart = Date.now();
       const pausedByMe = pause.by === state.online.role;
       if (el.pauseNote) el.pauseNote.textContent = pausedByMe
         ? 'You paused the match. Press P to resume for everyone.'
@@ -1914,6 +2171,8 @@
       if (el.resumeBtn) el.resumeBtn.disabled = !state.online.isHost;
       show(el.pause);
     } else if (!pause && state.mode === 'paused') {
+      shiftExpiry(Date.now() - state.pauseStart);
+      state.pauseStart = 0;
       resumeCountdown();
       if (el.pauseNote) el.pauseNote.innerHTML = state.online.isHost ? 'Press <kbd>P</kbd> to resume.' : 'Only the host can pause or resume.';
       if (el.resumeBtn) el.resumeBtn.disabled = !state.online.isHost;
@@ -1972,7 +2231,8 @@
         window.sumoNet.writeOwn({
           x: toNetPos(me.x, cx), y: toNetPos(me.y, cy),
           vx: toNet(me.vx), vy: toNet(me.vy),
-          a: +me.aim.toFixed(2), d: me.dashT > 0, b: me.bracing, e: me.effectId,
+          a: +me.aim.toFixed(2), d: me.dashT > 0, b: me.bracing, e: effectToNet(me.effect),
+          ...(state.pickupClaim ? { pc: { id: state.pickupClaim, t: Date.now() } } : {}),
         });
       }
       if (el.netLatency) {
@@ -1989,7 +2249,10 @@
           teamScores: { a: Math.round(state.teamScores.a), b: Math.round(state.teamScores.b) },
           k: +state.arena.shrink.toFixed(3), f: state.fallenMask,
           w: (state.mode === 'matchEnd' ? state.winner : state.roundWinner) || '', n: bannerCode(),
+          ...(state.powerups && state.pickup ? { p: state.pickup } : {}),
+          ...(state.powerups && state.pickupAward ? { pw: state.pickupAward } : {}),
         });
+        if (state.pickupAward) state.pickupAward = null;
       }
     }
     render(state.time);
