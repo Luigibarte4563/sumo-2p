@@ -385,7 +385,6 @@ async function createRoom() {
       const slot = await takeSlot(candidate);
       if (!slot) { showError("All 5 rooms are in use. Try again later."); break; }
       const slotOd = onDisconnect(slot);
-      await slotOd.remove().catch(() => {});
       try {
         let fresh = false;
         const candidateRef = ref(db, `rooms/${candidate}`);
@@ -407,7 +406,6 @@ async function createRoom() {
           continue;
         }
         const roomOd = onDisconnect(candidateRef);
-        await roomOd.remove().catch(() => {});
         made = candidate; madeSlot = slot; madeRoomOd = roomOd; madeSlotOd = slotOd;
       } catch (e) {
         await remove(slot).catch(() => {});
@@ -435,7 +433,6 @@ async function createRoom() {
   disconnectRoom = madeRoomOd;
   disconnectSlot = madeSlotOd;
   disconnectState = onDisconnect(stateRef);
-  await disconnectState.remove().catch(() => {});
 
   ui.inviteLink.value = `${location.origin}${location.pathname}#${code}`;
   QRCode.toCanvas(ui.qrCanvas, ui.inviteLink.value, { width: 180, margin: 1, color: { dark: "#0a1423", light: "#ffffff" } }).catch(() => {});
