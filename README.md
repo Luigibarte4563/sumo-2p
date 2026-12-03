@@ -4,7 +4,7 @@ A neon browser sumo brawler for **2–10 players online**, plus a local two-play
 
 ## Play locally
 
-Choose **Local 2-player** on the landing page. Player 1 moves with **WASD** and dashes with **Space**; Player 2 moves with the **arrow keys** and dashes with **Enter**. Hold still to brace. Local mode supports free-for-all or a 1v1 team match and 1–10 rounds. No Firebase connection is needed.
+Choose **Local 2-player** on the landing page. Player 1 moves with **WASD** and dashes with **Space**; Player 2 moves with the **arrow keys** and dashes with **Enter**. Hold still to brace. Local mode supports free-for-all or a 1v1 team match and best-of 1, 3, 5, 7 or 9. No Firebase connection is needed.
 
 On touch devices the online match shows an on-screen joystick, **Dash**, and a top-right **Pause** button for the local player. The pause menu includes sound and, on touch devices, an orientation control. Each online player should join from their own device; the joystick only controls slot 0 in local two-player mode.
 
@@ -25,12 +25,12 @@ Run `npm run build`. Deploy the generated `dist/` folder to Firebase Hosting, Ne
 ## Play online
 
 1. Open the URL printed by `npm run dev` (or the deployed site), enter a name (1–16 letters, numbers, space, `-` or `_`), then choose **Host** or **Join**.
-2. **Host:** create a room, set **Max players** (2–10), **Rounds** (1–10), and **Game mode** (free-for-all or team), then copy the invite link (`#CODE`) and send it to your friends.
+2. **Host:** create a room, set **Max players** (2–10), **Best of** (1, 3, 5, 7 or 9), and **Game mode** (free-for-all or team), then copy the invite link (`#CODE`) and send it to your friends.
 3. **Join:** open the invite link, or enter the 5-character room code. The code is prefilled when you arrive from an invite.
 4. Everyone clicks **Ready**. The host can start once at least 2 players have joined and every joined player is ready.
 5. A room is full when the joined-player count reaches **Max players**. Extra players see “Room is full”. A team match also needs at least one player on each team before it can start.
 
-Host settings can only be changed while the room is **waiting**. Guests see a read-only summary such as `Team match · Players 3/6 · 5 rounds`. At most **5 rooms** can run at once; a full lobby shows “All 5 rooms are in use.”
+Host settings can only be changed while the room is **waiting**. Guests see a read-only summary such as `Team match · Players 3/6 · Best of 5`. At most **5 rooms** can run at once; a full lobby shows “All 5 rooms are in use.”
 
 Online, move with **WASD**; hold still to brace; **Space** dashes. **P** or **Escape** pauses or resumes the match for everyone, and **M** mutes locally. Touch devices get a top-right **Pause** button instead of relying on a keyboard; the pause menu also holds **Sound** and **Orientation** controls.
 
@@ -39,21 +39,21 @@ Online, move with **WASD**; hold still to brace; **Space** dashes. **P** or **Es
 - **Free-for-all:** each player has a unique color and an evenly spaced spawn. The last player standing scores a round point. If everyone falls, the round is replayed with no point.
 - **Team match:** **Team A** is cyan and **Team B** is pink, with shade variations per teammate. New players are auto-balanced, players can switch their own team, and the host can move anyone while the room is waiting. Teams stay within one player of each other when possible. Teams spawn on opposite sides, teammates collide normally, and a round ends when every member of one team is out; the surviving team scores a point. The final result lists the winning team and how many rounds each player survived.
 
-After the configured rounds, tied scores go to sudden death. Local two-player mode supports free-for-all or 1v1 teams.
+The match is **best of N** (N is 1, 3, 5, 7 or 9), so the first player or team to reach `floor(N / 2) + 1` round wins takes it immediately. A round where everyone falls is replayed with no point. Local two-player mode supports free-for-all or 1v1 teams.
 
 ## Data layout
 
 ```
-rooms/{code}/settings      { maxPlayers, rounds, mode }        // host-only, "waiting" only
+rooms/{code}/settings      { maxPlayers, bestOf, mode }      // host-only, "waiting" only
 rooms/{code}/status        "waiting" | "playing"
-rooms/{code}/players/{uid} { name, ready, color, host, team } // team is "a", "b", or null
+rooms/{code}/players/{uid} { name, ready, color, host, team, rematch } // team is "a", "b", or null
 rooms/{code}/state/{uid}   { x, y, vx, vy, a, d, b, e }       // own player, ~20 Hz
 rooms/{code}/state/match   { m, r, scores, teamScores, k, f, w, n } // host-only, ~10 Hz
 rooms/{code}/state/pause   { by, at }
 slots/{0..4}               { uid, code }                      // max 5 active rooms
 ```
 
-`players/{uid}` is written by that player; the host may also write another player's node only while the room is waiting (for team changes). `state/{uid}` is written only by that player. `state/match` is written only by the host.
+`players/{uid}` is written by that player; the host may also write another player's node while the room is waiting (for team changes), and may clear only that player's `rematch` vote afterward. Each player writes only their own `rematch` vote. `state/{uid}` is written only by that player. `state/match` is written only by the host.
 
 Positions and velocities are normalized to a fixed 300-unit ring, so different screen sizes work. Numbers are rounded before writing. Each client writes only its own state at roughly 30 Hz in small rooms, down to ~15 Hz as rooms grow; the host writes match state at roughly 10 Hz (slower in large rooms). No match history is stored.
 
@@ -65,7 +65,7 @@ Each client simulates only its local player; remote players are interpolated fro
 
 `play.html` dispatches these on `window`:
 
-- `sumo:start` — detail `{ code, role, me, players, settings, statePath }`. `role` is `"host"` or `"guest"`, `me` is `{ uid, name }`, `players` is the **full joined player list**, `settings` includes `{ maxPlayers, rounds, mode }`, and `statePath` is `rooms/{code}/state`.
+- `sumo:start` — detail `{ code, role, me, players, settings, statePath }`. `role` is `"host"` or `"guest"`, `me` is `{ uid, name }`, `players` is the **full joined player list**, `settings` includes `{ maxPlayers, bestOf, mode }`, and `statePath` is `rooms/{code}/state`.
 - `sumo:match` — the host's latest match snapshot (used by guests).
 - `sumo:state` — the latest map of player uid → state snapshot for remotes.
 - `sumo:roster` — the updated player list when someone joins or leaves during a match.
@@ -74,7 +74,7 @@ Each client simulates only its local player; remote players are interpolated fro
 - `sumo:stop` — return the canvas to the lobby.
 - `sumo:opponent-left` — a player slot or the room disappeared.
 
-`window.sumoLeave(message?)` cleans up the room (the host removes the room and its slot; a guest removes only their player and state), cancels `onDisconnect` handlers, and returns to the lobby. The online results screen offers **REMATCH** and **LEAVE ROOM**. The host can press **REMATCH** to restart a fresh match with the same room, roster, mode, and round settings without anyone reconnecting; guests see the host's new countdown automatically. A rematch needs at least two players in the room.
+`window.sumoLeave(message?)` cleans up the room (the host removes the room and its slot; a guest removes only their player and state), cancels `onDisconnect` handlers, and returns to the lobby. The online results screen offers **REMATCH** and **LEAVE ROOM**. Each player's **REMATCH** button toggles their own `players/{uid}/rematch` vote, and the roster marks who has voted. When every remaining player has voted and at least two players are still in the room, the host starts a fresh match with the same room, roster, mode, teams, and best-of setting without anyone reconnecting; guests follow the host's new countdown automatically. A rematch needs at least two players in the room, and votes clear when the new match starts or the room returns to waiting.
 
 ## Cleanup
 
@@ -90,6 +90,7 @@ The rules deny by default and:
 - validate names, colors, ready flags, team values, settings, and match snapshots;
 - allow the host to change settings, status, and match state;
 - allow players to write only their own player and state nodes;
+- allow each player to set only their own `rematch` vote;
 - let only the host move another player's team, and only while waiting;
 - enforce `maxPlayers` in a transaction and block new joins after the match starts;
 - allow a player to remove themselves at any time, including mid-match;

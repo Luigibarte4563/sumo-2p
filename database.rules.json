@@ -8,7 +8,7 @@
         ".write": "auth != null && $code.length == 5 && ((!data.exists() && newData.exists() && newData.child('status').val() == 'waiting' && newData.child('players/' + auth.uid + '/host').val() == true) || (data.exists() && !newData.exists() && data.child('players/' + auth.uid + '/host').val() == true))",
         "settings": {
           ".write": "auth != null && $code.length == 5 && data.exists() && root.child('rooms/' + $code + '/players/' + auth.uid + '/host').val() == true && data.parent().child('status').val() == 'waiting'",
-          ".validate": "!newData.exists() || (newData.hasChildren(['maxPlayers', 'bestOf', 'mode']) && newData.child('maxPlayers').isNumber() && newData.child('maxPlayers').val() >= 2 && newData.child('maxPlayers').val() <= 10 && newData.child('maxPlayers').val() == math.floor(newData.child('maxPlayers').val()) && newData.child('maxPlayers').val() >= root.child('rooms/' + $code + '/players').numChildren() && newData.child('bestOf').isNumber() && (newData.child('bestOf').val() == 3 || newData.child('bestOf').val() == 5) && newData.child('mode').isString() && (newData.child('mode').val() == 'ffa' || newData.child('mode').val() == 'team'))"
+          ".validate": "!newData.exists() || (newData.hasChildren(['maxPlayers', 'bestOf', 'mode']) && newData.child('maxPlayers').isNumber() && newData.child('maxPlayers').val() >= 2 && newData.child('maxPlayers').val() <= 10 && newData.child('maxPlayers').val() == math.floor(newData.child('maxPlayers').val()) && newData.child('maxPlayers').val() >= root.child('rooms/' + $code + '/players').numChildren() && newData.child('bestOf').isNumber() && (newData.child('bestOf').val() == 1 || newData.child('bestOf').val() == 3 || newData.child('bestOf').val() == 5 || newData.child('bestOf').val() == 7 || newData.child('bestOf').val() == 9) && newData.child('mode').isString() && (newData.child('mode').val() == 'ffa' || newData.child('mode').val() == 'team'))"
         },
         "status": {
           ".write": "auth != null && $code.length == 5 && root.child('rooms/' + $code + '/players/' + auth.uid + '/host').val() == true",
@@ -17,8 +17,8 @@
         "players": {
           ".write": "auth != null && $code.length == 5 && root.child('rooms/' + $code + '/status').val() == 'waiting' && (!data.exists() || !data.child(auth.uid).exists()) && newData.child(auth.uid).exists() && newData.numChildren() <= root.child('rooms/' + $code + '/settings/maxPlayers').val()",
           "$uid": {
-            ".write": "auth != null && $code.length == 5 && (!newData.exists() || root.child('rooms/' + $code + '/status').val() == 'waiting') && (auth.uid == $uid || (root.child('rooms/' + $code + '/status').val() == 'waiting' && root.child('rooms/' + $code + '/players/' + auth.uid + '/host').val() == true))",
-            ".validate": "!newData.exists() ? (auth.uid == $uid || root.child('rooms/' + $code + '/players/' + auth.uid + '/host').val() == true) : (newData.hasChildren(['name', 'ready', 'color', 'host']) && newData.child('name').isString() && newData.child('name').val().length >= 1 && newData.child('name').val().length <= 16 && newData.child('ready').isBoolean() && newData.child('color').isString() && newData.child('color').val().length <= 7 && newData.child('host').isBoolean() && (newData.child('team').val() == null || newData.child('team').val() == 'a' || newData.child('team').val() == 'b') && (auth.uid == $uid || root.child('rooms/' + $code + '/players/' + auth.uid + '/host').val() == true || (data.exists() && newData.child('name').val() == data.child('name').val() && newData.child('ready').val() == data.child('ready').val() && newData.child('color').val() == data.child('color').val() && newData.child('host').val() == data.child('host').val() && newData.child('team').val() == data.child('team').val())))",
+            ".write": "auth != null && $code.length == 5 && (auth.uid == $uid || (root.child('rooms/' + $code + '/status').val() == 'waiting' && root.child('rooms/' + $code + '/players/' + auth.uid + '/host').val() == true) || (root.child('rooms/' + $code + '/status').val() == 'playing' && root.child('rooms/' + $code + '/players/' + auth.uid + '/host').val() == true && newData.exists() && data.exists() && newData.child('name').val() == data.child('name').val() && newData.child('ready').val() == data.child('ready').val() && newData.child('color').val() == data.child('color').val() && newData.child('host').val() == data.child('host').val() && newData.child('team').val() == data.child('team').val()))",
+            ".validate": "!newData.exists() ? (auth.uid == $uid || root.child('rooms/' + $code + '/players/' + auth.uid + '/host').val() == true) : (newData.hasChildren(['name', 'ready', 'color', 'host']) && newData.child('name').isString() && newData.child('name').val().length >= 1 && newData.child('name').val().length <= 16 && newData.child('ready').isBoolean() && newData.child('color').isString() && newData.child('color').val().length <= 7 && newData.child('host').isBoolean() && (newData.child('team').val() == null || newData.child('team').val() == 'a' || newData.child('team').val() == 'b') && (newData.child('rematch').val() == null || newData.child('rematch').isBoolean()) && (auth.uid == $uid || root.child('rooms/' + $code + '/players/' + auth.uid + '/host').val() == true || (data.exists() && newData.child('name').val() == data.child('name').val() && newData.child('ready').val() == data.child('ready').val() && newData.child('color').val() == data.child('color').val() && newData.child('host').val() == data.child('host').val() && newData.child('team').val() == data.child('team').val())))",
             "name": {
               ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 16 && (newData.val() == data.val() || (!data.exists() && auth.uid == $uid) || (auth.uid == $uid && root.child('rooms/' + $code + '/status').val() == 'waiting'))"
             },
@@ -33,6 +33,9 @@
             },
             "team": {
               ".validate": "(newData.val() == null || newData.val() == 'a' || newData.val() == 'b') && (newData.val() == data.val() || (!data.exists() && auth.uid == $uid) || (root.child('rooms/' + $code + '/status').val() == 'waiting' && (auth.uid == $uid || root.child('rooms/' + $code + '/players/' + auth.uid + '/host').val() == true)))"
+            },
+            "rematch": {
+              ".validate": "!newData.exists() || (newData.isBoolean() && (auth.uid == $uid || root.child('rooms/' + $code + '/players/' + auth.uid + '/host').val() == true || newData.val() == data.val()))"
             }
           }
         },
@@ -48,12 +51,6 @@
           "pause": {
             ".write": "auth != null && $code.length == 5 && root.child('rooms/' + $code + '/players/' + auth.uid + '/host').val() == true",
             ".validate": "!newData.exists() || (newData.hasChildren(['by', 'at']) && newData.child('by').isString() && newData.child('at').isNumber())"
-          },
-          "rematch": {
-            "$uid": {
-              ".write": "auth != null && $code.length == 5 && auth.uid == $uid && root.child('rooms/' + $code + '/players/' + auth.uid).exists()",
-              ".validate": "!newData.exists() || (newData.isBoolean() && newData.val() == true)"
-            }
           },
           "push": {
             "$target": {

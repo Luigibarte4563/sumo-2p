@@ -74,20 +74,21 @@ canvas { display: block; width: 100%; height: 100%; }
 
 .lb-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
+  gap: 2px 8px;
   padding-bottom: 7px;
   margin-bottom: 7px;
   border-bottom: 1px solid rgba(140, 200, 255, .1);
 }
 
 .lb-round {
+  min-width: 0;
   font-size: 11px;
   font-weight: 900;
   letter-spacing: .14em;
   color: #e8f4ff;
-  white-space: nowrap;
 }
 
 .lb-mode {
@@ -223,7 +224,9 @@ canvas { display: block; width: 100%; height: 100%; }
 .result-row.is-win { background: rgba(255, 209, 102, .1); }
 .result-row .result-rank { font-size: 9px; font-weight: 800; color: #7590ab; text-align: right; }
 .result-row .result-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.result-row .result-name small { display: block; font-size: 9px; font-weight: 600; color: #7f9bb9; }
 .result-row .result-score { font-weight: 900; color: #ffffff; }
+.result-vote { color: #7cf29b; }
 
 .result-team {
   margin-top: 7px;
@@ -421,6 +424,7 @@ canvas { display: block; width: 100%; height: 100%; }
 .rematch-note { min-height: 17px; margin: 10px 0 0; font-size: 11px; letter-spacing: .03em; color: #8fa8c4; }
 
 .cta:disabled, .ghost:disabled, .pause-fab:disabled { opacity: .42; cursor: not-allowed; animation: none; transform: none; box-shadow: none; }
+.cta.is-voted { background: #7cf29b; color: #04121a; }
 
 @media (pointer: coarse), (max-width: 900px) {
   .pause-fab { display: block; }

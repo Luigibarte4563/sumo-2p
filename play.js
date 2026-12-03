@@ -17,7 +17,10 @@ const FFA_COLORS = [
 ];
 const TEAM_COLORS = { a: "#38e1ff", b: "#ff5d8f" };
 const MODE_LABEL = { ffa: "Free-for-all", team: "Team match" };
+const BEST_OF = [1, 3, 5, 7, 9];
 const DEFAULT_SETTINGS = { maxPlayers: 2, bestOf: 3, mode: "ffa" };
+const validBestOf = (value) => BEST_OF.includes(Number(value)) ? Number(value) : 3;
+const ROOM_IDLE_MS = 15 * 60 * 1000;
 
 const ui = {
   lobby: $("lobbyUi"), intro: $("introView"), play: $("playBtn"),
@@ -28,7 +31,7 @@ const ui = {
   create: $("createBtn"), join: $("joinBtn"),
   roomCode: $("roomCode"), roomCount: $("roomCount"), statusText: $("roomStatusText"),
   settingsControls: $("settingsControls"), settingsSummary: $("settingsSummary"),
-  maxPlayers: $("maxPlayersSelect"), rounds: $("roundsSelect"), mode: $("modeSelect"),
+  maxPlayers: $("maxPlayersSelect"), bestOf: $("bestOfSelect"), mode: $("modeSelect"),
   playerList: $("playerList"), ready: $("readyBtn"), start: $("startBtn"),
   exit: $("exitBtn"), startNote: $("startNote"),
   inviteRow: $("inviteRow"), inviteLink: $("inviteLink"), copy: $("copyBtn"),
@@ -42,9 +45,11 @@ let unsubs = [], disconnectRoom = null, disconnectSlot = null;
 let disconnectPlayer = null, disconnectState = null;
 let leaving = false, starting = false, inGame = false, myReady = false;
 let signedIn = false, finished = false, selectedMode = "host";
+let lastActivity = Date.now();
 let roomSettings = { ...DEFAULT_SETTINGS }, playersData = null, statusData = null;
 
 const showError = (text = "") => { ui.error.textContent = text; };
+const markActive = () => { lastActivity = Date.now(); };
 const validName = (n) => /^[A-Za-z0-9 _-]{1,16}$/.test(n);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const readName = () => {
@@ -73,6 +78,17 @@ function entries() {
 
 function isHost() {
   return !!playersData?.[user?.uid]?.host;
+}
+
+function clearWaitingVotes() {
+  if (!playersData || statusData !== "waiting") return;
+  const voted = entries().filter((p) => p.rematch);
+  if (!voted.length) return;
+  if (isHost()) {
+    Promise.all(voted.map((p) => update(ref(db, `rooms/${code}/players/${p.uid}`), { rematch: false }))).catch(() => {});
+  } else if (playersData[user.uid]?.rematch && myPlayerRef) {
+    update(myPlayerRef, { rematch: false }).catch(() => {});
+  }
 }
 
 function teamSizes(list = entries()) {
@@ -164,12 +180,13 @@ function setSettingsInputs() {
   const count = entries().length;
   const settings = roomSettings;
   ui.maxPlayers.value = String(Math.max(count, Number(settings.maxPlayers) || 2));
-  ui.rounds.value = String([3, 5].includes(Number(settings.bestOf)) ? settings.bestOf : 3);
+  ui.bestOf.value = String(validBestOf(settings.bestOf));
   ui.mode.value = settings.mode === "team" ? "team" : "ffa";
   for (const option of ui.maxPlayers.options) option.disabled = Number(option.value) < count;
 }
 
 function renderRoom() {
+  markActive();
   if (!playersData || !statusData || !settingsRef) return;
   const host = isHost();
   const waiting = statusData === "waiting";
@@ -184,7 +201,7 @@ function renderRoom() {
   ui.statusText.textContent = waiting
     ? "Waiting for players. The host starts the match."
     : "Match in progress.";
-  ui.settingsSummary.textContent = `${MODE_LABEL[mode]} · Players ${count}/${max} · Best of ${roomSettings.bestOf || 3}`;
+  ui.settingsSummary.textContent = `${MODE_LABEL[mode]} · Players ${count}/${max} · Best of ${validBestOf(roomSettings.bestOf)}`;
   ui.settingsControls.classList.toggle("hidden", !(host && waiting));
   ui.settingsSummary.classList.toggle("hidden", host && waiting);
   ui.inviteRow.classList.toggle("hidden", !host);
@@ -193,7 +210,7 @@ function renderRoom() {
 
   if (host && waiting) setSettingsInputs();
   ui.maxPlayers.disabled = !(host && waiting);
-  ui.rounds.disabled = !(host && waiting);
+  ui.bestOf.disabled = !(host && waiting);
   ui.mode.disabled = !(host && waiting);
 
   ui.playerList.innerHTML = list.map((p) => {
@@ -245,6 +262,7 @@ function watchRoom() {
       return;
     }
     statusData = snap.val();
+    clearWaitingVotes();
     renderRoom();
   }));
   unsubs.push(onValue(settingsRef, (snap) => {
@@ -255,6 +273,7 @@ function watchRoom() {
   unsubs.push(onValue(playersRef, (snap) => {
     if (leaving) return;
     playersData = snap.val() || {};
+    clearWaitingVotes();
     if (inGame) {
       window.dispatchEvent(new CustomEvent("sumo:roster", { detail: { players: entries() } }));
     }
@@ -301,9 +320,6 @@ function beginGame() {
   unsubs.push(onValue(ref(db, `${statePath}/pause`), (snap) => {
     if (inGame) window.dispatchEvent(new CustomEvent("sumo:pause", { detail: snap.val() }));
   }));
-  unsubs.push(onValue(ref(db, `${statePath}/rematch`), (snap) => {
-    if (inGame) window.dispatchEvent(new CustomEvent("sumo:rematch-votes", { detail: snap.val() || {} }));
-  }));
   unsubs.push(onValue(ref(db, `${statePath}/push/${user.uid}`), (snap) => {
     if (inGame) window.dispatchEvent(new CustomEvent("sumo:pushes", { detail: snap.val() || {} }));
   }));
@@ -312,6 +328,7 @@ function beginGame() {
   window.sumoNet = {
     statePath,
     writeOwn: (data) => {
+      markActive();
       const t0 = performance.now();
       return set(ref(db, `${statePath}/${user.uid}`), data).then(() => {
         lastRtt = Math.round(performance.now() - t0);
@@ -323,10 +340,14 @@ function beginGame() {
       : remove(ref(db, `${statePath}/pause`)),
     resetMatch: () => {
       finished = false;
-      return remove(ref(db, `${statePath}/rematch`)).catch(() => {});
     },
-    voteRematch: () => set(ref(db, `${statePath}/rematch/${user.uid}`), true),
-    clearRematch: () => remove(ref(db, `${statePath}/rematch`)),
+    setRematch: (voted) => myPlayerRef
+      ? update(myPlayerRef, { rematch: !!voted })
+      : Promise.resolve(),
+    clearRematchVotes: () => Promise.all(entries()
+      .filter((p) => p.rematch)
+      .map((p) => update(ref(db, `rooms/${code}/players/${p.uid}`), { rematch: false })))
+      .catch(() => {}),
     writePush: (target, vx, vy) => set(ref(db, `${statePath}/push/${target}/${user.uid}`), { vx: +vx.toFixed(1), vy: +vy.toFixed(1), t: Date.now() }),
     clearPush: (target, from) => remove(ref(db, `${statePath}/push/${target}/${from}`)),
     getRtt: () => lastRtt,
@@ -341,7 +362,7 @@ function beginGame() {
       me: { uid: user.uid, name: mine.name },
       players: list.map((p) => ({
         uid: p.uid, name: p.name, color: p.color || FFA_COLORS[0],
-        team: p.team || null, host: !!p.host, ready: !!p.ready,
+        team: p.team || null, host: !!p.host, ready: !!p.ready, rematch: false,
       })),
       settings: { ...roomSettings },
       statePath,
@@ -373,6 +394,10 @@ window.sumoLeave = (message = "Match over.") => {
   showMenu(message);
 };
 
+setInterval(() => {
+  if (role && Date.now() - lastActivity >= ROOM_IDLE_MS) window.sumoLeave("Room closed after 15 minutes of inactivity.");
+}, 60_000);
+
 async function createRoom() {
   const name = readName();
   if (!name) return;
@@ -395,7 +420,7 @@ async function createRoom() {
                 settings: { ...DEFAULT_SETTINGS },
                 status: "waiting",
                 players: {
-                  [user.uid]: { name, ready: false, color: FFA_COLORS[0], host: true, team: null },
+                  [user.uid]: { name, ready: false, color: FFA_COLORS[0], host: true, team: null, rematch: false },
                 },
               }
             : current;
@@ -422,7 +447,7 @@ async function createRoom() {
     return;
   }
 
-  code = made; role = "host";
+  code = made; role = "host"; markActive();
   roomRef = ref(db, `rooms/${code}`);
   playersRef = ref(db, `rooms/${code}/players`);
   statusRef = ref(db, `rooms/${code}/status`);
@@ -432,6 +457,7 @@ async function createRoom() {
   slotRef = madeSlot;
   disconnectRoom = madeRoomOd;
   disconnectSlot = madeSlotOd;
+  await Promise.all([disconnectRoom.remove(), disconnectSlot.remove()]).catch(() => {});
   disconnectState = onDisconnect(stateRef);
 
   ui.inviteLink.value = `${location.origin}${location.pathname}#${code}`;
@@ -475,6 +501,7 @@ async function joinRoom() {
           color: nextColor(list),
           host: false,
           team: settings.mode === "team" ? nextTeam(list) : null,
+          rematch: false,
         },
       };
     });
@@ -483,7 +510,7 @@ async function joinRoom() {
       showError("Room is full"); enableButtons(false); return;
     }
 
-    code = candidate; role = "guest";
+    code = candidate; role = "guest"; markActive();
     roomRef = ref(db, `rooms/${code}`);
     playersRef = ref(db, `rooms/${code}/players`);
     statusRef = ref(db, `rooms/${code}/status`);
@@ -609,9 +636,8 @@ ui.maxPlayers.addEventListener("change", async () => {
   await saveSettings({ maxPlayers: value });
   renderRoom();
 });
-ui.rounds.addEventListener("change", async () => {
-  const value = [3, 5].includes(Number(ui.rounds.value)) ? Number(ui.rounds.value) : 3;
-  await saveSettings({ bestOf: value });
+ui.bestOf.addEventListener("change", async () => {
+  await saveSettings({ bestOf: validBestOf(ui.bestOf.value) });
   renderRoom();
 });
 ui.mode.addEventListener("change", () => changeMode(ui.mode.value === "team" ? "team" : "ffa"));

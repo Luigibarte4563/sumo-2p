@@ -4,7 +4,9 @@
 
   const TAU = Math.PI * 2;
   const MAX_PLAYERS = 10;
+  const BEST_OF = [1, 3, 5, 7, 9];
   const DEFAULT_BEST_OF = 3;
+  const validBestOf = (value) => BEST_OF.includes(Number(value)) ? Number(value) : DEFAULT_BEST_OF;
 
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const smooth = (t) => t * t * (3 - 2 * t);
@@ -49,7 +51,6 @@
     round: 1,
     bestOf: DEFAULT_BEST_OF,
     gameMode: 'ffa', // ffa | team
-    suddenDeath: false,
     scores: {},
     teamScores: { a: 0, b: 0 },
     winner: '',
@@ -96,7 +97,7 @@
     resumeBtn: document.getElementById('resumeBtn'),
     restartBtn: document.getElementById('restartBtn'),
     localMode: document.getElementById('localMode'),
-    localRounds: document.getElementById('localRounds'),
+    localBestOf: document.getElementById('localBestOf'),
   };
 
   const ctx = el.canvas.getContext('2d');
@@ -220,6 +221,7 @@
     const p = {
       i: slot, slot, uid: rec.uid, name: rec.name || `PLAYER ${slot + 1}`,
       team: rec.team || null, host: !!rec.host, ready: !!rec.ready,
+      rematch: !!rec.rematch,
       baseColor: rec.color || FFA_COLORS[slot % FFA_COLORS.length],
       color: rec.color || FFA_COLORS[slot % FFA_COLORS.length],
       local: !!local,
@@ -270,6 +272,7 @@
       p.team = rec.team || null;
       p.host = !!rec.host;
       p.ready = !!rec.ready;
+      p.rematch = !!rec.rematch;
       p.baseColor = rec.color || p.baseColor;
       p.local = state.local ? rec.local !== false : rec.uid === myUid;
       next.push(p);
@@ -396,9 +399,8 @@
   function winsNeeded() { return Math.floor(state.bestOf / 2) + 1; }
 
   function roundLabel() {
-    if (state.suddenDeath) return 'SUDDEN DEATH';
     if (state.mode === 'matchEnd') return 'FINAL RESULT';
-    return `ROUND ${state.round} · BEST OF ${state.bestOf}`;
+    return `ROUND ${state.round} · BEST OF ${state.bestOf} · FIRST TO ${winsNeeded()}`;
   }
 
   function renderLeaderboard() {
@@ -415,7 +417,7 @@
         <span class="lb-rank">${i + 1}</span>
         <span class="lb-dot" style="color:${p.cfg.color};background:${p.cfg.color}"></span>
         <span class="lb-name">${esc(p.name)}</span>
-        <span class="lb-score">${scoreOf(p.uid)}</span>
+        <span class="lb-score">${scoreOf(p.uid)}/${winsNeeded()}</span>
       </div>`).join('');
       return;
     }
@@ -430,7 +432,7 @@
         <span class="lb-state">${p.eliminated ? 'OUT' : 'ALIVE'}</span>
       </div>`).join('');
       return `<div class="lb-team" style="--team:${TEAM_COLORS[team]}">
-        <span>${TEAM_NAMES[team]}</span><span class="lb-team-score">${state.teamScores[team]}</span>
+        <span>${TEAM_NAMES[team]}</span><span class="lb-team-score">${state.teamScores[team]}/${winsNeeded()}</span>
       </div>${players}`;
     }).join('');
   }
@@ -457,12 +459,10 @@
     };
     state.local = !!detail.local;
     state.gameMode = detail.settings?.mode === 'team' ? 'team' : 'ffa';
-    const bo = parseInt(detail.settings?.bestOf ?? detail.settings?.rounds, 10);
-    state.bestOf = [3, 5].includes(bo) ? bo : DEFAULT_BEST_OF;
+    state.bestOf = validBestOf(detail.settings?.bestOf);
     state.scores = {};
     state.teamScores = { a: 0, b: 0 };
     state.round = 1;
-    state.suddenDeath = false;
     state.matchOver = false;
     state.winner = '';
     state.roundWinner = '';
@@ -492,7 +492,7 @@
 
   function startLocal() {
     const mode = el.localMode?.value === 'team' ? 'team' : 'ffa';
-    const bestOf = [3, 5].includes(parseInt(el.localRounds?.value, 10)) ? parseInt(el.localRounds?.value, 10) : DEFAULT_BEST_OF;
+    const bestOf = validBestOf(el.localBestOf?.value);
     const players = [
       { uid: 'local-1', name: 'PLAYER 1', color: FFA_COLORS[0], team: mode === 'team' ? 'a' : null, local: true },
       { uid: 'local-2', name: 'PLAYER 2', color: FFA_COLORS[1], team: mode === 'team' ? 'b' : null, local: true },
@@ -508,7 +508,6 @@
     state.scores = {};
     state.teamScores = { a: 0, b: 0 };
     state.round = 1;
-    state.suddenDeath = false;
     state.matchOver = false;
     state.winner = '';
     state.roundWinner = '';
@@ -517,36 +516,16 @@
     for (const p of state.players) p.survived = 0;
   }
 
-  function applyRematchVotes(votes) {
-    if (!state.online || !state.matchOver) return;
-    const ids = state.players.map((p) => p.uid).filter((uid) => !!votes[uid]);
-    const total = state.players.length;
-    const count = ids.length;
-    if (el.rematchNote) el.rematchNote.textContent = `Rematch votes: ${count}/${total}`;
-    if (el.rematchBtn) {
-      const voted = !!votes[state.online.me?.uid];
-      el.rematchBtn.disabled = voted || total < 2;
-      el.rematchBtn.textContent = voted ? `VOTED (${count}/${total})` : 'REMATCH';
-    }
-    if (state.online.isHost && total >= 2 && count === total) rematchMatch();
-  }
-
   function rematchMatch() {
     if (!state.matchOver || state.players.length < 2) return;
-    if (state.online) {
-      if (!state.online.isHost) {
-        window.sumoNet?.voteRematch?.();
-        if (el.rematchBtn) el.rematchBtn.disabled = true;
-        return;
-      }
-      window.sumoNet?.clearRematch?.();
-    }
+    if (state.online && !state.online.isHost) return;
     resetMatchProgress();
     hide(el.end);
     hide(el.pause);
     beginRound();
     updateHUD();
     if (state.online) {
+      window.sumoNet?.clearRematchVotes?.();
       window.sumoNet?.resetMatch?.();
       const scores = {};
       for (const p of state.players) scores[p.uid] = 0;
@@ -952,12 +931,6 @@
     updateHUD();
   }
 
-  function isTie() {
-    if (state.gameMode === 'team') return state.teamScores.a === state.teamScores.b;
-    const top = Math.max(...state.players.map((p) => scoreOf(p.uid)), 0);
-    return state.players.filter((p) => scoreOf(p.uid) === top).length > 1;
-  }
-
   function hasWinner() {
     const need = winsNeeded();
     if (state.gameMode === 'team') return state.teamScores.a >= need || state.teamScores.b >= need;
@@ -967,11 +940,9 @@
   function advanceRound() {
     if (state.doubleOut) {
       state.doubleOut = false;
-      if (state.suddenDeath) finishMatch();
-      else beginRound();
+      beginRound();
       return;
     }
-    if (state.suddenDeath) { finishMatch(); return; }
     if (hasWinner()) { finishMatch(); return; }
     state.round += 1;
     beginRound();
@@ -1385,7 +1356,7 @@
     ctx.globalAlpha = alpha * 0.75;
     ctx.fillStyle = '#9fd8ff';
     ctx.font = `800 ${Math.round(R0 * 0.095)}px "Segoe UI", system-ui, sans-serif`;
-    ctx.fillText(state.suddenDeath ? 'SUDDEN DEATH' : 'ROUND ' + state.round, 0, -size * 0.72);
+    ctx.fillText('ROUND ' + state.round, 0, -size * 0.72);
     ctx.restore();
   }
 
@@ -1441,7 +1412,7 @@
     if (particles.length > 1000) particles.splice(0, particles.length - 1000);
   }
 
-  function updateRematchControl(votes = {}) {
+  function updateRematchControl() {
     const enoughPlayers = state.players.length >= 2;
     if (!state.online) {
       if (el.rematchBtn) { el.rematchBtn.disabled = !enoughPlayers; el.rematchBtn.textContent = 'REMATCH'; }
@@ -1449,13 +1420,19 @@
       return;
     }
     const total = state.players.length;
-    const count = state.players.filter((p) => !!votes[p.uid]).length;
-    const voted = !!votes[state.online.me?.uid];
+    const count = state.players.filter((p) => p.rematch).length;
+    const me = state.players.find((p) => p.local);
+    const voted = !!me?.rematch;
     if (el.rematchBtn) {
-      el.rematchBtn.disabled = voted || !enoughPlayers;
-      el.rematchBtn.textContent = voted ? `VOTED (${count}/${total})` : 'REMATCH';
+      el.rematchBtn.disabled = !enoughPlayers;
+      el.rematchBtn.textContent = voted ? `REMATCH ✓ (${count}/${total})` : 'REMATCH';
+      el.rematchBtn.classList.toggle('is-voted', voted);
     }
-    if (el.rematchNote) el.rematchNote.textContent = enoughPlayers ? `Rematch votes: ${count}/${total}` : 'A rematch needs at least 2 players.';
+    if (el.rematchNote) el.rematchNote.textContent = enoughPlayers
+      ? `Rematch: ${count}/${total} ready`
+      : 'A rematch needs at least 2 players.';
+    if (el.resultsBody && state.matchOver) el.resultsBody.innerHTML = resultsHTML();
+    if (state.online.isHost && state.matchOver && enoughPlayers && count === total) rematchMatch();
   }
 
   function showEnd() {
@@ -1489,7 +1466,7 @@
         const list = state.players.filter((p) => p.team === team)
           .sort((a, b) => b.survived - a.survived || a.name.localeCompare(b.name));
         const rows = list.map((p) => `<div class="result-team-player${state.online && p.local ? ' is-local' : ''}">
-          <span>${esc(p.name)}${state.online && p.local ? ' (YOU)' : ''}</span>
+          <span>${esc(p.name)}${state.online && p.local ? ' (YOU)' : ''}${state.online && p.rematch ? ' <span class="result-vote">✓</span>' : ''}</span>
           <span>${p.survived} round${p.survived === 1 ? '' : 's'} survived</span>
         </div>`).join('');
         return `<div class="result-team" style="--team:${TEAM_COLORS[team]}">
@@ -1502,7 +1479,7 @@
     return rows.map((p, i) => `<div class="result-row${state.online && p.local ? ' is-local' : ''}${state.winner === p.uid ? ' is-win' : ''}">
       <span class="result-rank">${i + 1}</span>
       <span class="lb-dot" style="color:${p.cfg.color};background:${p.cfg.color}"></span>
-      <span class="result-name">${esc(p.name)}${state.online && p.local ? ' (YOU)' : ''}</span>
+      <span class="result-name">${esc(p.name)}${state.online && p.local ? ' (YOU)' : ''}${state.online && p.rematch ? ' <span class="result-vote">✓</span>' : ''}<small>${p.survived} round${p.survived === 1 ? '' : 's'} survived</small></span>
       <span class="result-score">${scoreOf(p.uid)}</span>
     </div>`).join('');
   }
@@ -1617,8 +1594,10 @@
       state.matchOver = false;
       state.winner = '';
       state.roundWinner = '';
-      state.suddenDeath = false;
-      if (newMatch) for (const p of state.players) p.survived = 0;
+      if (newMatch) {
+        for (const p of state.players) p.survived = 0;
+        window.sumoNet?.setRematch?.(false);
+      }
       state.round = incomingRound;
       hide(el.end);
       hide(el.pause);
@@ -1875,8 +1854,12 @@
   });
   el.rematchBtn?.addEventListener('click', (e) => {
     e.currentTarget.blur();
-    if (state.online) rematchMatch();
-    else startLocal();
+    if (!state.online) {
+      startLocal();
+      return;
+    }
+    const me = state.players.find((p) => p.local);
+    if (state.matchOver && me) window.sumoNet?.setRematch?.(!me.rematch);
   });
   el.pauseMobile?.addEventListener('click', (e) => { e.currentTarget.blur(); togglePause(); });
   el.pauseSound?.addEventListener('click', (e) => { e.currentTarget.blur(); toggleMute(); });
@@ -1900,7 +1883,6 @@
   window.addEventListener('sumo:match', (e) => applyMatch(e.detail));
   window.addEventListener('sumo:state', (e) => applyState(e.detail));
   window.addEventListener('sumo:roster', (e) => applyRoster(e.detail?.players));
-  window.addEventListener('sumo:rematch-votes', (e) => applyRematchVotes(e.detail || {}));
   window.addEventListener('sumo:pushes', (e) => {
     if (!state.online) return;
     const me = state.players.find((p) => p.local);
